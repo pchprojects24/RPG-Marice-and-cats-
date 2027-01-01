@@ -337,6 +337,7 @@ function showEnding() {
   var verdict = (typeof VERDICTS !== 'undefined') && VERDICTS.find(function (v) { return v.id === gameState.flags.verdict; });
   var lineEl = document.getElementById('ending-line');
   if (lineEl) lineEl.textContent = (verdict || VERDICTS[0]).ending;
+  document.getElementById('stat-rank').textContent = '🎖 ' + getDetectiveRank();
   var evidenceEl = document.getElementById('stat-evidence');
   if (evidenceEl) {
     var evCount = Array.isArray(gameState.flags.evidence) ? gameState.flags.evidence.length : 0;
@@ -459,6 +460,10 @@ function init() {
     });
   }
 
+  document.getElementById('btn-laser').addEventListener('click', function () {
+    if (getGameScreen() === 'exploration') toggleLaser();
+  });
+
   btnToggleQuest.addEventListener('click', function () {
     toggleGamePanel('quest-panel');
   });
@@ -559,6 +564,10 @@ function init() {
     updateAudioVolumes();
   });
 
+  // Dragging a slider fires many inputs but only one change, on release.
+  sfxVolume.addEventListener('change', saveSettings);
+  musicVolume.addEventListener('change', saveSettings);
+
   document.getElementById('btn-save-settings').addEventListener('click', function () {
     saveSettings();
     showToast('Settings saved!', 1500);
@@ -568,9 +577,8 @@ function init() {
   });
 
   // Live-update toggles — also persist immediately so changes survive a reload
-  var crtCheckbox = document.getElementById('crt-overlay-enabled');
-  if (crtCheckbox) crtCheckbox.addEventListener('change', function () {
-    applyCrtSetting();
+  document.getElementById('follow-camera').addEventListener('change', function () {
+    resizeCanvas();
     saveSettings();
   });
 

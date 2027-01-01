@@ -102,8 +102,10 @@ function solveDeduction(g) {
       finishTypewriter();
       if (dialogueChoices) {
         const q=DEDUCTION.find(q=>q.question===dialogueText.textContent);
-        if (!q) throw Error('Unexpected choice before deduction completed');
-        pickDialogueChoice(SUSPECT_OPTIONS.findIndex(o=>o.value===q.answer));
+        const proof=DEDUCTION.find(q=>q.proof.question===dialogueText.textContent);
+        if (q) pickDialogueChoice(SUSPECT_OPTIONS.findIndex(o=>o.value===q.answer));
+        else if (proof) pickDialogueChoice(dialogueChoices.options.findIndex(o=>proof.proof.right[EVIDENCE.find(ev=>ev.title===o.label).id]));
+        else throw Error('Unexpected choice before deduction completed');
       } else advanceDialogue();
     }
     if (!gameState.flags.ending_pending) throw Error('Deduction did not finish');
