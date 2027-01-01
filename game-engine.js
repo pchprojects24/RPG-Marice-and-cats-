@@ -45,6 +45,51 @@ const RENDER_SCALE = 2;
 canvas.width = CANVAS_W * RENDER_SCALE;
 canvas.height = CANVAS_H * RENDER_SCALE;
 
+// The part of the world on screen, in logical pixels. Large screens show the
+// whole floor. Phones get a close-up that follows Marice, because a full floor
+// squeezed into a phone's width leaves her smaller than a fingertip.
+let viewW = CANVAS_W;
+let viewH = CANVAS_H;
+const camera = { x: 0, y: 0 };
+const MIN_TOUCH_TILE = 34; // CSS pixels per tile
+const MAX_CLOSE_UP = 1.75;
+
+function followCameraEnabled() {
+  const box = document.getElementById('follow-camera');
+  return !box || box.checked;
+}
+
+// Marice's drawn position (top-left of her tile), including a step in progress.
+function getPlayerPixel() {
+  const p = gameState.player;
+  if (!gameState.moving) return { x: p.col * TILE_SIZE, y: p.row * TILE_SIZE };
+  const from = gameState.moveFrom, to = gameState.moveTo;
+  const t = gameState.moveProgress / TILE_SIZE;
+  return {
+    x: (from.col + (to.col - from.col) * t) * TILE_SIZE,
+    y: (from.row + (to.row - from.row) * t) * TILE_SIZE
+  };
+}
+
+function updateCamera() {
+  const p = getPlayerPixel();
+  const centre = function (pos, view, world) {
+    const at = Math.max(0, Math.min(world - view, pos + TILE_SIZE / 2 - view / 2));
+    return Math.round(at * RENDER_SCALE) / RENDER_SCALE; // whole device pixels
+  };
+  camera.x = centre(p.x, viewW, CANVAS_W);
+  camera.y = centre(p.y, viewH, CANVAS_H);
+}
+
+// Convert a pointer position on the page to logical world coordinates.
+function clientToWorld(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (clientX - r.left) / r.width * viewW + camera.x,
+    y: (clientY - r.top) / r.height * viewH + camera.y
+  };
+}
+
 // Scale canvas for display.
 // Reserve space for HUD and on-screen controls, with a small margin.
 function resizeCanvas() {
@@ -115,8 +160,22 @@ function resizeCanvas() {
   var scaleH = maxH / CANVAS_H;
   var scale = Math.min(scaleW, scaleH, 3);
   if (!isFinite(scale) || scale <= 0) scale = 1;
-  canvas.style.width = (CANVAS_W * scale) + 'px';
-  canvas.style.height = (CANVAS_H * scale) + 'px';
+
+  var nextW = CANVAS_W, nextH = CANVAS_H;
+  var closeUp = Math.max(MIN_TOUCH_TILE / TILE_SIZE, Math.min(scaleH, MAX_CLOSE_UP));
+  if (!desktopLike && scale < closeUp && followCameraEnabled()) {
+    scale = closeUp;
+    nextW = Math.min(CANVAS_W, Math.floor(maxW / scale));
+    nextH = Math.min(CANVAS_H, Math.floor(maxH / scale));
+  }
+  if (nextW !== viewW || nextH !== viewH) {
+    viewW = nextW;
+    viewH = nextH;
+    canvas.width = viewW * RENDER_SCALE;
+    canvas.height = viewH * RENDER_SCALE;
+  }
+  canvas.style.width = (viewW * scale) + 'px';
+  canvas.style.height = (viewH * scale) + 'px';
   // Centre the canvas in the space between the HUD and the controls rather
   // than in the whole screen, so it never slides under either.
   canvas.style.marginTop = Math.max(0, topReserve - bottomReserve) + 'px';
@@ -145,11 +204,15 @@ const DEFAULT_FLAGS = {
   ending_pending: false,
   front_door_unlocked: false,
   garden_visited: false,
+  catnip_started: false,
+  catnip_solved: false,
+  catnip_clues: [],
   cat_toys_found: [],
   diary_pages_found: [],
   evidence: [],
   chapters_seen: [],
   verdict: null,
+  wrong_guesses: 0,
   pet_count: 0
 };
 
@@ -157,6 +220,7 @@ const DEFAULT_FLAGS = {
 // arrays so progress never leaks into DEFAULT_FLAGS itself.
 function freshFlags() {
   return Object.assign({}, DEFAULT_FLAGS, {
+    catnip_clues: [],
     cat_toys_found: [],
     diary_pages_found: [],
     evidence: [],
@@ -170,13 +234,11 @@ let freeRoam = false;
 // Saves belong only to a game explicitly started or successfully continued.
 let gameSessionActive = false;
 
-// Cat coat colours (body, accent) — shared by static sprites and followers.
-// Matches the real girls: Alice is a sleek black-and-white tuxedo, Olive a
-// big fluffy white cat with black patches, Beatrice a long-haired black cat.
+// Each cat's colour on the minimap. Her real coat lives in game-cats.js.
 const CAT_COLORS = {
-  alice: ['#f2efe8', '#232326'],
-  olive: ['#ece3cf', '#3a302c'],
-  beatrice: ['#21211f', '#5d5e53']
+  alice: '#f8f5ef',
+  olive: '#b08d6c',
+  beatrice: '#4a4550'
 };
 
 // Fixed join order — cats always join in the order the player feeds them.
@@ -217,13 +279,34 @@ let playerTrail = [];
 const FOLLOWER_GAP = 11;
 const TRAIL_MAX = FOLLOWER_GAP * 4 + 4;
 
+// Start a fresh trail on arrival. It winds back over open floor, so the cats
+// fan out behind Marice instead of stacking up underneath her.
 function trailReset() {
-  const p = gameState.player;
-  const cx = p.col * TILE_SIZE + TILE_SIZE / 2;
-  const cy = p.row * TILE_SIZE + TILE_SIZE / 2;
-  playerTrail = [];
-  for (let i = 0; i < TRAIL_MAX; i++) {
-    playerTrail.push({ x: cx, y: cy, facing: p.facing });
+  const floor = getCurrentFloor();
+  let row = gameState.player.row, col = gameState.player.col;
+  const back = { up: 'down', down: 'up', left: 'right', right: 'left' };
+  const used = {};
+  let facing = gameState.player.facing;
+  stopLaser(true);
+  playerTrail = [{ x: (col + 0.5) * TILE_SIZE, y: (row + 0.5) * TILE_SIZE, facing: facing }];
+  while (playerTrail.length < TRAIL_MAX) {
+    used[row + ',' + col] = true;
+    // Prefer carrying straight on, then any open side
+    const away = [back[facing], 'left', 'right', 'down', 'up'].find(function (dir) {
+      const r = row + STEP_DIRS[dir][0], c = col + STEP_DIRS[dir][1];
+      return !used[r + ',' + c] && !isTileBlocked(floor, r, c) && floor.grid[r][c] !== T.STAIRS;
+    });
+    const last = playerTrail[playerTrail.length - 1];
+    if (!away) {
+      playerTrail.push(Object.assign({}, last));
+      continue;
+    }
+    facing = back[away];
+    row += STEP_DIRS[away][0];
+    col += STEP_DIRS[away][1];
+    for (let d = 2; d <= TILE_SIZE && playerTrail.length < TRAIL_MAX; d += 2) {
+      playerTrail.push({ x: last.x + STEP_DIRS[away][1] * d, y: last.y + STEP_DIRS[away][0] * d, facing: facing });
+    }
   }
 }
 
@@ -343,6 +426,7 @@ function playSfx(type, opt) {
     case 'numpad_beep': sfxNumpadBeep(); break;
     case 'error': sfxError(); break;
     case 'typewriter': sfxTypewriter(); break;
+    case 'piano': sfxPiano(opt); break;
   }
 }
 
@@ -577,6 +661,23 @@ function sfxCatFed() {
     gain.connect(sfxGainNode);
     osc.start(audioCtx.currentTime + delay);
     osc.stop(audioCtx.currentTime + delay + 0.2);
+  });
+}
+
+function sfxPiano(notes) {
+  notes.forEach(function (freq, i) {
+    if (!freq) return; // a rest
+    var t = audioCtx.currentTime + i * 0.17;
+    var osc = audioCtx.createOscillator();
+    var gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.16, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    osc.connect(gain);
+    gain.connect(sfxGainNode);
+    osc.start(t);
+    osc.stop(t + 0.55);
   });
 }
 
@@ -841,9 +942,9 @@ function stopAmbient() {
 
 const portraits = {};
 const portraitPaths = {
-  alice: 'assets/portraits/alice_portrait_512.png',
-  olive: 'assets/portraits/olive_portrait_512.png',
-  beatrice: 'assets/portraits/beatrice_portrait_512.png',
+  alice: 'assets/portraits/alice_portrait_512.webp',
+  olive: 'assets/portraits/olive_portrait_512.webp',
+  beatrice: 'assets/portraits/beatrice_portrait_512.webp',
   marice: 'assets/portraits/marice_portrait_512.png'
 };
 
@@ -859,44 +960,35 @@ function preloadPortraits() {
 }
 preloadPortraits();
 
-// Hand-painted top-down character art. The procedural sprites below remain as
-// a resilient fallback while the atlas is loading or if an asset is missing.
-const characterAtlas = new Image();
-characterAtlas.onload = invalidateWorldFrame;
-characterAtlas.onerror = invalidateWorldFrame;
-characterAtlas.src = 'assets/art/character-atlas.png';
+// Marice's hand-painted sprite. The procedural one in SPRITES.player remains as
+// a fallback while this loads. The cats are drawn live in game-cats.js.
+const mariceArt = new Image();
+mariceArt.onload = invalidateWorldFrame;
+mariceArt.onerror = invalidateWorldFrame;
+mariceArt.src = 'assets/art/marice.webp';
 
-function drawCharacterArt(spriteIndex, x, y, isMoving, isCat) {
-  if (!characterAtlas.complete || !characterAtlas.naturalWidth) return false;
+function drawMariceArt(x, y, isMoving) {
+  if (!mariceArt.complete || !mariceArt.naturalWidth) return false;
 
-  const cellW = characterAtlas.naturalWidth / 4;
-  const sourceY = isCat ? characterAtlas.naturalHeight * 0.17 : characterAtlas.naturalHeight * 0.09;
-  const sourceH = isCat ? characterAtlas.naturalHeight * 0.68 : characterAtlas.naturalHeight * 0.77;
   const bob = isMoving ? Math.sin(animTimer * 0.46) * 1.3 : 0;
-  // Idle breathing: a barely-there squash so nobody looks like a statue.
-  const breathe = isMoving ? 0 : Math.sin(animTimer * 0.05 + spriteIndex) * 0.5;
+  // Idle breathing: a barely-there squash so she never looks like a statue.
+  const breathe = isMoving ? 0 : Math.sin(animTimer * 0.05) * 0.5;
   const destW = 29;
-  const destH = (isCat ? 34 : 43) + breathe;
+  const destH = 43 + breathe;
 
-  // Soft contact shadow grounds the painted sprites on the floor.
+  // Soft contact shadow grounds the painted sprite on the floor.
   ctx.fillStyle = 'rgba(25,12,8,0.28)';
   ctx.beginPath();
-  ctx.ellipse(x + TILE_SIZE / 2, y + TILE_SIZE - 2, isCat ? 9 : 8, 3, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + TILE_SIZE / 2, y + TILE_SIZE - 2, 8, 3, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(
-    characterAtlas,
-    spriteIndex * cellW,
-    sourceY,
-    cellW,
-    sourceH,
-    x + (TILE_SIZE - destW) / 2,
-    y + TILE_SIZE - destH + bob,
-    destW,
-    destH
+    mariceArt,
+    0, mariceArt.naturalHeight * 0.09, mariceArt.naturalWidth, mariceArt.naturalHeight * 0.77,
+    x + (TILE_SIZE - destW) / 2, y + TILE_SIZE - destH + bob, destW, destH
   );
   ctx.restore();
   return true;
@@ -961,6 +1053,13 @@ function startDialogueLines(messages, catName, callback, opts) {
 function showDialogueMessage() {
   const msg = dialogueQueue[dialogueIndex];
   if (!msg) return;
+
+  // In group scenes the portrait (and voice) follows whichever cat is talking.
+  const speakerCat = msg.speaker.toLowerCase();
+  if (CAT_ORDER.includes(speakerCat) && speakerCat !== dialogueCat) {
+    dialogueCat = speakerCat;
+    playSfx('cat_meow', { name: speakerCat, volume: 0.6 });
+  }
 
   // Show the cast for every conversation. Solo Marice narration gets her own
   // portrait; interrogations stage Marice and the current suspect together.
@@ -1070,6 +1169,12 @@ function renderDialogueChoices() {
       img.src = portraits[opt.portrait].src;
       img.alt = '';
       btn.appendChild(img);
+    } else if (opt.icon) {
+      const icon = document.createElement('span');
+      icon.className = 'choice-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = opt.icon;
+      btn.appendChild(icon);
     }
     const label = document.createElement('span');
     label.textContent = opt.label;
@@ -1229,6 +1334,8 @@ function getNextTaskHint() {
     if (!gameState.flags.garden_visited) {
       return 'The sliding door in the dining room is open now — take the girls out to the backyard!';
     }
+    const catnipHint = getCatnipHint();
+    if (catnipHint) return catnipHint;
     var toysFound = Array.isArray(gameState.flags.cat_toys_found) ? gameState.flags.cat_toys_found.length : 0;
     if (toysFound < 3) {
       return 'Stashed toy loot: ' + toysFound + '/3 recovered. Check behind furniture!';
@@ -1304,7 +1411,7 @@ function getNextTaskTarget() {
       const slider = findInteractableByType(FLOOR_IDS.MAIN, 'sliding_door');
       if (slider) return { floorId: FLOOR_IDS.MAIN, row: slider.row, col: slider.col, label: slider.label || 'Sliding Door' };
     }
-    return findNextToyTarget() || findNextDiaryTarget();
+    return getCatnipTarget() || findNextToyTarget() || findNextDiaryTarget();
   }
 
   if (!gameState.flags.front_door_unlocked) {
@@ -1389,6 +1496,29 @@ function findNextDiaryTarget() {
     }
   }
   return null;
+}
+
+// Where to leave each floor to reach another. Floors that are not directly
+// connected are reached through the main floor.
+const FLOOR_EXITS = {
+  outside: { main: { row: 2, col: 9 } },
+  main: {
+    outside: { row: 14, col: 9 },
+    basement: { row: 7, col: 18 },
+    upstairs: { row: 7, col: 10 },
+    garden: { row: 5, col: 18 }
+  },
+  basement: { main: { row: 2, col: 2 } },
+  upstairs: { main: { row: 12, col: 8 } },
+  garden: { main: { row: 2, col: 9 } }
+};
+
+// The tile to highlight on this floor: the objective itself, or the way there.
+function getVisiblePing() {
+  if (!objectivePing || Date.now() >= objectivePingUntil) return null;
+  if (objectivePing.floorId === gameState.currentFloor) return objectivePing;
+  const exits = FLOOR_EXITS[gameState.currentFloor];
+  return exits[objectivePing.floorId] || exits.main || null;
 }
 
 function setObjectivePing(target, durationMs) {
@@ -1596,26 +1726,56 @@ const SUSPECT_OPTIONS = [
   { label: 'Beatrice', value: 'beatrice', portrait: 'beatrice' }
 ];
 
-// Beatrice won't confess until Marice lays out who did what. Wrong answers
-// earn a rebuttal and the same question again — no fail state, just sass.
+function recordWrongGuess() {
+  gameState.flags.wrong_guesses++;
+  saveGame();
+  playSfx('error');
+  triggerScreenShake(2, 8);
+}
+
+// Beatrice won't confess until Marice names who did what and backs each name
+// with something from the Case Log. Wrong answers earn a rebuttal and the same
+// question again — no fail state, but they do count against the final rank.
 function runDeduction(onSolved) {
   let step = 0;
+  function next() {
+    step++;
+    if (step < DEDUCTION.length) ask();
+    else onSolved();
+  }
+  function rebut(text, retry) {
+    recordWrongGuess();
+    startDialogueLines([{ speaker: 'Beatrice', text: text }], 'beatrice', retry, { quiet: true });
+  }
   function ask() {
     const q = DEDUCTION[step];
     startChoiceDialogue('Beatrice', q.question, 'beatrice', SUSPECT_OPTIONS, function (i) {
       const pick = SUSPECT_OPTIONS[i].value;
-      if (pick === q.answer) {
-        playSfx('item_pickup');
-        startDialogueLines(q.right, 'beatrice', function () {
-          step++;
-          if (step < DEDUCTION.length) ask();
-          else onSolved();
-        }, { quiet: true });
-      } else {
-        playSfx('error');
-        triggerScreenShake(2, 8);
-        startDialogueLines([{ speaker: 'Beatrice', text: q.wrong[pick] }], 'beatrice', ask, { quiet: true });
+      if (pick !== q.answer) {
+        rebut(q.wrong[pick], ask);
+        return;
       }
+      playSfx('item_pickup');
+      // A save from before evidence was tracked may hold nothing to present.
+      if (gameState.flags.evidence.some(function (id) { return q.proof.right[id]; })) prove();
+      else startDialogueLines(q.right, 'beatrice', next, { quiet: true });
+    });
+  }
+  function prove() {
+    const q = DEDUCTION[step];
+    const exhibits = EVIDENCE.filter(function (ev) { return gameState.flags.evidence.includes(ev.id); });
+    const options = exhibits.map(function (ev) { return { label: ev.title, icon: ev.icon }; });
+    startChoiceDialogue('Beatrice', q.proof.question, 'beatrice', options, function (i) {
+      const id = exhibits[i].id;
+      if (!q.proof.right[id]) {
+        rebut(q.proof.wrong[id], prove);
+        return;
+      }
+      playSfx('item_pickup');
+      startDialogueLines([
+        { speaker: 'Marice', text: q.proof.right[id] },
+        { speaker: 'Beatrice', text: q.proof.concede }
+      ], 'beatrice', next, { quiet: true });
     });
   }
   ask();
@@ -1729,6 +1889,8 @@ function updateQuestList() {
     if (count) count.textContent = found.length + ' / ' + EVIDENCE.length;
   }
 
+  updateCatnipQuest();
+
   // Diary pages side quest
   const diaryItem = document.getElementById('quest-item-diary');
   if (diaryItem) {
@@ -1738,6 +1900,7 @@ function updateQuestList() {
     status.classList.toggle('complete', pages >= 4);
     status.classList.toggle('pending', pages < 4);
   }
+  updateLaserButton();
 }
 
 // ======================== INVENTORY ========================
@@ -2079,6 +2242,10 @@ function tryInteract() {
     advanceDialogue();
     return;
   }
+  if (isLaserOn()) {
+    stopLaser();
+    return;
+  }
   if (gameState.moving) return;
 
   const facing = getFacingTile();
@@ -2116,7 +2283,7 @@ function findPettableFollower() {
   let bestName = null, bestX = 0, bestY = 0, bestDist = Infinity;
   for (let i = 0; i < followers.length; i++) {
     const idx = Math.min((i + 1) * FOLLOWER_GAP, playerTrail.length - 1);
-    const s = playerTrail[idx];
+    const s = getPlayingCat(followers[i]) || playerTrail[idx];
     if (!s) continue;
     const d = Math.hypot(s.x - px, s.y - py);
     if (d < bestDist) { bestDist = d; bestName = followers[i]; bestX = s.x; bestY = s.y; }
@@ -2174,6 +2341,7 @@ function petNearbyFollower() {
   }
 
   playSfx('cat_purr');
+  setCatMood(cat.name, 'happy', 100);
   triggerHaptic(15);
   spawnParticles(cat.x, cat.y - 6, 6, '#ff69b4');
   spawnTextParticle(cat.x, cat.y - 16, '❤', '#ff1493');
@@ -2236,13 +2404,14 @@ function collectCatToy(toyId) {
   var toyNames = { jingle_ball: 'Jingle Ball', feather_wand: 'Feather Wand', laser_pointer: 'Laser Pointer' };
   var toyName = toyNames[toyId] || 'Cat Toy';
   var total = gameState.flags.cat_toys_found.length;
+  var laserTip = toyId === 'laser_pointer' ? ' Press L or 🔴 when a cat is with you.' : '';
   updateQuestList();
   startDialogue('cat_toy_' + toyId, null, function () {
     var px = gameState.player.col * TILE_SIZE + TILE_SIZE / 2;
     var py = gameState.player.row * TILE_SIZE + TILE_SIZE / 2;
     if (total === 3) {
       // All toys found — big celebration!
-      showToast('All 3 cat toys found! ✨', 4000);
+      showToast('All 3 cat toys found! ✨' + laserTip, 4500);
       triggerScreenShake(6, 20);
       triggerHaptic(60);
       spawnParticles(px, py, 20, '#ffd700');
@@ -2251,7 +2420,7 @@ function collectCatToy(toyId) {
       spawnTextParticle(px, py - 35, '🐾', '#ff69b4');
       playSfx('cat_fed');
     } else {
-      showToast('Found ' + toyName + '! (' + total + '/3 cat toys)');
+      showToast('Found ' + toyName + '! (' + total + '/3 cat toys)' + laserTip, laserTip ? 4500 : 2500);
       triggerScreenShake(3, 10);
       spawnParticles(px, py, 10, '#ff69b4');
       spawnTextParticle(px, py - 20, '🐾', '#ff69b4');
@@ -2297,6 +2466,8 @@ function collectDiaryPage(pageId) {
 }
 
 function handleInteraction(obj) {
+  if (handleCatnipCase(obj)) return;
+
   // Data-driven: if interactable has dialogueKey and no special logic, show dialogue and return
   if (obj.dialogueKey) {
     startDialogue(obj.dialogueKey, null, null);
@@ -2311,7 +2482,7 @@ function handleInteraction(obj) {
       break;
     case 'front_door':
       if (gameState.flags.front_door_unlocked) {
-        changeFloor(FLOOR_IDS.MAIN);
+        enterHouse();
         break;
       }
       startDialogue('front_door_locked', null, function () {
@@ -2322,16 +2493,13 @@ function handleInteraction(obj) {
             triggerScreenShake(4, 12);
             playSfx('door_unlock');
             showToast('Front door unlocked!');
-            changeFloor(FLOOR_IDS.MAIN);
+            enterHouse();
           } else {
             playSfx('error');
             showToast('Incorrect code. Hint: the code is in the house plaque.');
           }
         });
       });
-      break;
-    case 'cupboard_empty':
-      startDialogue('cupboard_empty', null, null);
       break;
 
     // ---- CRIME SCENE EVIDENCE ----
@@ -2515,40 +2683,13 @@ function handleInteraction(obj) {
       }
       break;
 
+    case 'house_front_door':
+      changeFloorTo(FLOOR_IDS.OUTSIDE, 3, 9, 'down');
+      break;
+
     case 'garden_house_door':
       // Step back inside, next to the dining room sliding door
       changeFloorTo(FLOOR_IDS.MAIN, 5, 17, 'left');
-      break;
-
-    // ---- LIVING ROOM (dialogueKey used for tv, floor_lamp, coffee_table, bookshelf) ----
-    case 'futon':
-      startDialogue('futon', null, null);
-      break;
-
-    // ---- NEW MAIN FLOOR (dialogueKey used for microwave, trash_can, china_cabinet, plant, etc.) ----
-    case 'spice_rack':
-      startDialogue('spice_rack', null, null);
-      break;
-    case 'game_console':
-      startDialogue('game_console', null, null);
-      break;
-    case 'side_table':
-      startDialogue('side_table', null, null);
-      break;
-    case 'bathroom_mirror':
-      startDialogue('bathroom_mirror', null, null);
-      break;
-    case 'towel_rack':
-      startDialogue('towel_rack', null, null);
-      break;
-    case 'rug':
-      startDialogue('rug', null, null);
-      break;
-    case 'wall_art':
-      startDialogue('wall_art', null, null);
-      break;
-    case 'coat_rack':
-      startDialogue('coat_rack', null, null);
       break;
 
     // ---- CAT TOY COLLECTIBLES ----
@@ -2566,141 +2707,23 @@ function handleInteraction(obj) {
       collectDiaryPage(obj.type.replace('diary_page_', ''));
       break;
 
-    // ---- NEW BASEMENT INTERACTABLES ----
-    case 'weights':
-      startDialogue('weights', null, null);
-      break;
-    case 'exercise_bike':
-      startDialogue('exercise_bike', null, null);
-      break;
-    case 'yoga_mat':
-      startDialogue('yoga_mat', null, null);
-      break;
-    case 'storage_box':
-      startDialogue('storage_box', null, null);
-      break;
-    case 'washer':
-      startDialogue('washer', null, null);
-      break;
-    case 'dryer':
-      startDialogue('dryer', null, null);
-      break;
-    case 'laundry_basket_storage':
-      startDialogue('laundry_basket_storage', null, null);
-      break;
-    case 'cleaning_supplies':
-      startDialogue('cleaning_supplies', null, null);
-      break;
-    case 'pool_table':
-      startDialogue('pool_table', null, null);
-      break;
-    case 'mini_fridge':
-      startDialogue('mini_fridge', null, null);
-      break;
-    case 'gaming_setup':
-      startDialogue('gaming_setup', null, null);
-      break;
-    case 'bath_mat':
-      startDialogue('bath_mat', null, null);
-      break;
-    case 'bathroom_cabinet':
-      startDialogue('bathroom_cabinet', null, null);
-      break;
-    case 'tool_bench':
-      startDialogue('tool_bench', null, null);
-      break;
-    case 'water_heater':
-      startDialogue('water_heater', null, null);
-      break;
-    case 'bookshelf_basement':
-      startDialogue('bookshelf_basement', null, null);
+    case 'piano':
+      playPiano();
       break;
 
-    // ---- NEW UPSTAIRS INTERACTABLES ----
-    case 'nightstand':
-      startDialogue('nightstand', null, null);
-      break;
-    case 'dresser':
-      startDialogue('dresser', null, null);
-      break;
-    case 'guest_dresser':
-      startDialogue('guest_dresser', null, null);
-      break;
-    case 'jewelry_box':
-      startDialogue('jewelry_box', null, null);
-      break;
-    case 'wardrobe':
-      startDialogue('wardrobe', null, null);
-      break;
-    case 'bedside_lamp':
-      startDialogue('bedside_lamp', null, null);
-      break;
-    case 'reading_nook':
-      startDialogue('reading_nook', null, null);
-      break;
-    case 'filing_cabinet':
-      startDialogue('filing_cabinet', null, null);
-      break;
-    case 'office_chair':
-      startDialogue('office_chair', null, null);
-      break;
-    case 'printer':
-      startDialogue('printer', null, null);
-      break;
-    case 'bookcase':
-      startDialogue('bookcase', null, null);
-      break;
-    case 'bathroom_scale':
-      startDialogue('bathroom_scale', null, null);
-      break;
-    case 'medicine_cabinet':
-      startDialogue('medicine_cabinet', null, null);
-      break;
-    case 'towel_warmer':
-      startDialogue('towel_warmer', null, null);
-      break;
-    case 'hallway_table':
-      startDialogue('hallway_table', null, null);
-      break;
-    case 'plant_hallway':
-      startDialogue('plant_hallway', null, null);
-      break;
-    case 'family_photos':
-      startDialogue('family_photos', null, null);
-      break;
-    case 'coat_hooks':
-      startDialogue('coat_hooks', null, null);
-      break;
-    case 'ceiling_fan':
-      startDialogue('ceiling_fan', null, null);
-      break;
-    case 'linen_closet':
-      startDialogue('linen_closet', null, null);
+    case 'my_bed':
+      startDialogue(gameState.flags.game_complete ? 'my_bed_done' : 'my_bed', null, null);
       break;
 
-    // ---- OUTSIDE INTERACTABLES ----
-    case 'welcome_mat':
-      startDialogue('welcome_mat', null, null);
-      break;
-    case 'porch_light':
-      startDialogue('porch_light', null, null);
-      break;
-    case 'flower_bed':
-      startDialogue('flower_bed', null, null);
-      break;
-    case 'bird_bath':
-      startDialogue('bird_bath', null, null);
-      break;
-    case 'mailbox':
-      startDialogue('mailbox', null, null);
-      break;
-    case 'garden_gnome':
-      startDialogue('garden_gnome', null, null);
-      break;
-    case 'garden_bench':
-      startDialogue('garden_bench', null, null);
-      break;
+    // Everything else is scenery with a line of its own, keyed by type.
+    default:
+      startDialogue(obj.type, null, null);
   }
+}
+
+// Step in through the front door, which opens at the foot of the living room.
+function enterHouse() {
+  changeFloorTo(FLOOR_IDS.MAIN, 13, 9, 'up');
 }
 
 // Head out through the sliding door into the backyard garden.
@@ -2747,6 +2770,12 @@ function checkLaundryInteraction() {
 
 function updateInteractPrompt() {
   const prompt = document.getElementById('interact-prompt');
+  if (isLaserOn()) {
+    prompt.textContent = 'Put the laser away';
+    prompt.classList.add('visible');
+    document.getElementById('btn-interact').disabled = false;
+    return;
+  }
   if (dialogueActive || gameState.moving) {
     prompt.classList.remove('visible');
     // Keep mobile interact button enabled during dialogue so users can tap to advance
@@ -2776,8 +2805,7 @@ function updateInteractPrompt() {
     const label = obj ? obj.label :
       isStairInteract ? 'Stairs' :
         ('Pet ' + pettable.name.charAt(0).toUpperCase() + pettable.name.slice(1));
-    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    prompt.textContent = isTouch ? ('Interact: ' + label) : ('E: ' + label);
+    prompt.textContent = label;
     prompt.classList.add('visible');
 
     // Enable interact button
@@ -2794,7 +2822,7 @@ function updateInteractPrompt() {
 const SPRITES = {
   // Player (Marice) - animated character
   player: function (x, y, facing, isMoving) {
-    if (drawCharacterArt(0, x, y, isMoving, false)) return;
+    if (drawMariceArt(x, y, isMoving)) return;
     // Walking bob offset
     var bobY = 0;
     if (isMoving) {
@@ -2845,108 +2873,6 @@ const SPRITES = {
       ctx.fillRect(x + 7, y + 18, 4, 3);
       ctx.fillRect(x + 13, y + 18, 4, 3);
     }
-  },
-
-  // Cat sprite (generic, colored per cat) — with idle animations
-  cat: function (x, y, color, accentColor, catName) {
-    var catSpriteIndex = { alice: 1, olive: 2, beatrice: 3 }[catName];
-    if (catSpriteIndex && drawCharacterArt(catSpriteIndex, x, y, false, true)) return;
-    // Idle animation state
-    var blinkCycle = animTimer % 180; // blink every ~3 seconds at 60fps
-    var isBlinking = blinkCycle > 170;
-    var tailPhase = Math.sin(animTimer * 0.08);
-    var earFlick = (animTimer % 240) > 230;
-    var breathe = Math.sin(animTimer * 0.04) * 0.5;
-
-    // Shadow under cat for depth
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
-    ctx.fillRect(x + 5, y + 19, 15, 2);
-
-    // Body (loaf shape) — subtle breathing
-    var bodyY = y + Math.round(breathe);
-    var earOffset = earFlick ? -1 : 0;
-
-    // Dark outline so cats stand out against any floor colour
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-    ctx.fillRect(x + 6, bodyY + 1 + earOffset, 5, 4);   // left ear outline
-    ctx.fillRect(x + 13, bodyY + 1 + earOffset, 5, 4);  // right ear outline
-    ctx.fillRect(x + 5, bodyY + 2, 14, 10);             // head outline
-    ctx.fillRect(x + 4, bodyY + 9, 16, 10);             // body outline
-
-    ctx.fillStyle = color;
-    ctx.fillRect(x + 5, bodyY + 10, 14, 8);
-    ctx.fillRect(x + 6, bodyY + 9, 12, 1);
-    ctx.fillRect(x + 7, bodyY + 8, 10, 1);
-
-    // Chest/front (lighter)
-    ctx.fillStyle = accentColor || '#ffb6c1';
-    ctx.fillRect(x + 8, bodyY + 12, 8, 5);
-
-    // Head (rounder)
-    ctx.fillStyle = color;
-    ctx.fillRect(x + 7, bodyY + 4, 10, 6);
-    ctx.fillRect(x + 6, bodyY + 5, 12, 4);
-    ctx.fillRect(x + 8, bodyY + 3, 8, 1);
-
-    // Ears (triangular) — with occasional flick
-    ctx.fillRect(x + 7, bodyY + 2 + earOffset, 3, 3);
-    ctx.fillRect(x + 14, bodyY + 2 + earOffset, 3, 3);
-    // Inner ears
-    ctx.fillStyle = accentColor || '#ffb6c1';
-    ctx.fillRect(x + 8, bodyY + 3 + earOffset, 1, 1);
-    ctx.fillRect(x + 15, bodyY + 3 + earOffset, 1, 1);
-
-    // Eyes — blink animation
-    if (isBlinking) {
-      // Closed eyes (lines)
-      ctx.fillStyle = '#333';
-      ctx.fillRect(x + 9, bodyY + 7, 2, 1);
-      ctx.fillRect(x + 13, bodyY + 7, 2, 1);
-    } else {
-      // Open eyes
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(x + 9, bodyY + 6, 2, 2);
-      ctx.fillRect(x + 13, bodyY + 6, 2, 2);
-      // Pupils
-      ctx.fillStyle = '#000';
-      ctx.fillRect(x + 10, bodyY + 7, 1, 1);
-      ctx.fillRect(x + 14, bodyY + 7, 1, 1);
-    }
-
-    // Nose
-    ctx.fillStyle = '#ffb6c1';
-    ctx.fillRect(x + 11, bodyY + 8, 2, 1);
-
-    // Mouth (cute smile)
-    ctx.fillStyle = '#333';
-    ctx.fillRect(x + 11, bodyY + 9, 1, 1);
-    ctx.fillRect(x + 12, bodyY + 9, 1, 1);
-
-    // Whiskers
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(x + 7, bodyY + 7);
-    ctx.lineTo(x + 4, bodyY + 6);
-    ctx.moveTo(x + 7, bodyY + 8);
-    ctx.lineTo(x + 4, bodyY + 8);
-    ctx.moveTo(x + 17, bodyY + 7);
-    ctx.lineTo(x + 20, bodyY + 6);
-    ctx.moveTo(x + 17, bodyY + 8);
-    ctx.lineTo(x + 20, bodyY + 8);
-    ctx.stroke();
-
-    // Tail — animated swish
-    var tailSwish = Math.round(tailPhase * 2);
-    ctx.fillStyle = color;
-    ctx.fillRect(x + 18, bodyY + 10, 3, 4);
-    ctx.fillRect(x + 19 + tailSwish, bodyY + 8, 2, 2);
-    ctx.fillRect(x + 20 + tailSwish, bodyY + 7, 1, 1);
-
-    // Front paws (visible)
-    ctx.fillStyle = color;
-    ctx.fillRect(x + 7, y + 17, 2, 2);
-    ctx.fillRect(x + 15, y + 17, 2, 2);
   },
 
   // Cupboard
@@ -3619,7 +3545,8 @@ const SPRITES = {
   }
 };
 
-// ============ OUTSIDE TILE RENDERING ============
+// ============ TILE RENDERING ============
+// Outdoor tiles live in game-outdoors.js, interiors in game-art.js.
 
 // Deterministic hash for tile-position-based consistent pseudo-randomness
 function tileSeed(r, c, s) {
@@ -3628,441 +3555,6 @@ function tileSeed(r, c, s) {
   n = Math.imul(n ^ (n >>> 15), n | 1);
   n ^= n + Math.imul(n ^ (n >>> 7), n | 61);
   return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
-}
-
-// Dispatch outside tile rendering
-function drawOutsideTile(tile, x, y, row, col) {
-  if (tile === T.COUNTER) {
-    drawLawnTile(x, y, row, col);
-  } else if (tile === T.WALL) {
-    drawFacadeTile(x, y, row, col);
-  } else if (tile === T.FLOOR) {
-    drawConcreteTile(x, y, row, col);
-  } else if (tile === T.DOOR) {
-    drawFacadeTile(x, y, row, col);
-  } else if (tile === T.INTERACT) {
-    if (row >= 12) {
-      drawAsphaltTile(x, y, row, col);
-    } else if (row >= 6) {
-      // Walkway interactables (e.g. the diary page) sit on concrete
-      drawConcreteTile(x, y, row, col);
-    } else {
-      drawPorchTile(x, y, row, col);
-    }
-  } else {
-    ctx.fillStyle = '#888';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  }
-  ctx.strokeStyle = 'rgba(0,0,0,0.03)';
-  ctx.lineWidth = 0.5;
-  ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
-}
-
-// Grass lawn tile with variation, blades, and flowers
-function drawLawnTile(x, y, row, col) {
-  var v1 = tileSeed(row, col, 0);
-  var v2 = tileSeed(row, col, 1);
-  var r = 55 + Math.floor(v1 * 22);
-  var g = 125 + Math.floor(v2 * 35);
-  var b = 42 + Math.floor(v1 * 18);
-  ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Darker patches
-  for (var i = 0; i < 4; i++) {
-    var px = Math.floor(tileSeed(row, col, i + 10) * 18);
-    var py = Math.floor(tileSeed(row, col, i + 20) * 18);
-    ctx.fillStyle = 'rgba(30, 85, 30, 0.2)';
-    ctx.fillRect(x + px, y + py, 4, 3);
-  }
-  // Lighter highlights
-  for (var j = 0; j < 3; j++) {
-    var hx = Math.floor(tileSeed(row, col, j + 40) * 20);
-    var hy = Math.floor(tileSeed(row, col, j + 50) * 20);
-    ctx.fillStyle = 'rgba(110, 190, 70, 0.2)';
-    ctx.fillRect(x + hx, y + hy, 3, 2);
-  }
-  // Grass blades
-  ctx.fillStyle = 'rgba(35, 100, 35, 0.3)';
-  for (var k = 0; k < 5; k++) {
-    var bx = Math.floor(tileSeed(row, col, k + 60) * 21);
-    var by = Math.floor(tileSeed(row, col, k + 70) * 14);
-    ctx.fillRect(x + bx, y + by, 1, 3 + Math.floor(tileSeed(row, col, k + 80) * 4));
-  }
-  // Occasional small flower
-  if (v1 > 0.82) {
-    var colors = ['#fff44f', '#ff69b4', '#fff', '#e040fb'];
-    var ci = Math.floor(v2 * colors.length);
-    ctx.fillStyle = colors[ci];
-    var fx = 6 + Math.floor(v1 * 10);
-    var fy = 5 + Math.floor(tileSeed(row, col, 5) * 12);
-    ctx.fillRect(x + fx, y + fy, 2, 2);
-    ctx.fillStyle = '#2e7d32';
-    ctx.fillRect(x + fx, y + fy + 2, 1, 3);
-  }
-}
-
-// House facade tile — roof, siding, windows
-function drawFacadeTile(x, y, row, col) {
-  if (row === 0) {
-    // Roof shingles
-    ctx.fillStyle = '#5a3520';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-    for (var sr = 0; sr < TILE_SIZE; sr += 6) {
-      var sOff = (sr % 12 < 6) ? 0 : 4;
-      ctx.fillStyle = 'rgba(0,0,0,0.1)';
-      ctx.fillRect(x, y + sr + 5, TILE_SIZE, 1);
-      for (var sc = sOff; sc < TILE_SIZE; sc += 8) {
-        ctx.fillStyle = 'rgba(0,0,0,0.08)';
-        ctx.fillRect(x + sc, y + sr, 1, 6);
-      }
-    }
-    // Eave trim at bottom
-    ctx.fillStyle = '#4a2512';
-    ctx.fillRect(x, y + TILE_SIZE - 3, TILE_SIZE, 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.fillRect(x, y + TILE_SIZE - 3, TILE_SIZE, 1);
-  } else if (row === 1 || row === 2) {
-    // Siding
-    ctx.fillStyle = '#c9b08a';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-    for (var sl = 3; sl < TILE_SIZE; sl += 5) {
-      ctx.fillStyle = 'rgba(0,0,0,0.08)';
-      ctx.fillRect(x, y + sl, TILE_SIZE, 1);
-      ctx.fillStyle = 'rgba(255,255,255,0.05)';
-      ctx.fillRect(x, y + sl + 1, TILE_SIZE, 1);
-    }
-    // Windows on row 1
-    if (row === 1 && (col === 6 || col === 7 || col === 12 || col === 13)) {
-      // Window frame
-      ctx.fillStyle = '#e0d8cc';
-      ctx.fillRect(x + 3, y + 3, 18, 18);
-      // Glass
-      ctx.fillStyle = '#87CEEB';
-      ctx.fillRect(x + 5, y + 5, 14, 14);
-      // Cross divider
-      ctx.fillStyle = '#e0d8cc';
-      ctx.fillRect(x + 11, y + 5, 2, 14);
-      ctx.fillRect(x + 5, y + 11, 14, 2);
-      // Glass reflection
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
-      ctx.fillRect(x + 6, y + 6, 4, 4);
-      // Shutters
-      ctx.fillStyle = '#3d5c3a';
-      ctx.fillRect(x, y + 3, 3, 18);
-      ctx.fillRect(x + 21, y + 3, 3, 18);
-    }
-    // Foundation strip at bottom of row 2
-    if (row === 2) {
-      ctx.fillStyle = '#8a7a6a';
-      ctx.fillRect(x, y + TILE_SIZE - 4, TILE_SIZE, 4);
-    }
-  } else if (row === 3) {
-    // Porch level
-    ctx.fillStyle = '#c9b896';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-    if (col === 4 || col === 15) {
-      // Porch columns
-      ctx.fillStyle = '#ece4d4';
-      ctx.fillRect(x + 7, y, 10, TILE_SIZE);
-      ctx.fillStyle = 'rgba(0,0,0,0.06)';
-      ctx.fillRect(x + 7, y, 1, TILE_SIZE);
-      ctx.fillRect(x + 16, y, 1, TILE_SIZE);
-      ctx.fillStyle = 'rgba(255,255,255,0.1)';
-      ctx.fillRect(x + 10, y, 3, TILE_SIZE);
-      // Column cap and base
-      ctx.fillStyle = '#d5cbb8';
-      ctx.fillRect(x + 6, y, 12, 3);
-      ctx.fillRect(x + 6, y + TILE_SIZE - 3, 12, 3);
-    } else {
-      // Siding at porch level
-      for (var pl = 3; pl < TILE_SIZE; pl += 5) {
-        ctx.fillStyle = 'rgba(0,0,0,0.06)';
-        ctx.fillRect(x, y + pl, TILE_SIZE, 1);
-      }
-    }
-  }
-}
-
-// Concrete walkway tile
-function drawConcreteTile(x, y, row, col) {
-  ctx.fillStyle = '#c4baa6';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  var wv = tileSeed(row, col, 0);
-  ctx.fillStyle = 'rgba(0,0,0,' + (0.02 + wv * 0.03) + ')';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Score lines
-  ctx.fillStyle = 'rgba(0,0,0,0.1)';
-  ctx.fillRect(x, y + TILE_SIZE - 1, TILE_SIZE, 1);
-  ctx.fillRect(x + TILE_SIZE - 1, y, 1, TILE_SIZE);
-  // Edge highlights
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
-  ctx.fillRect(x, y, TILE_SIZE, 1);
-  ctx.fillRect(x, y, 1, TILE_SIZE);
-  // Subtle crack
-  if (wv > 0.7) {
-    ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    ctx.fillRect(x + Math.floor(wv * 14) + 4, y + 4, 1, TILE_SIZE - 8);
-  }
-}
-
-// Porch floor tile (wooden deck)
-function drawPorchTile(x, y, row, col) {
-  ctx.fillStyle = '#c4a87c';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Wood grain lines
-  for (var pl = 0; pl < TILE_SIZE; pl += 6) {
-    ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.fillRect(x, y + pl, TILE_SIZE, 1);
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    ctx.fillRect(x, y + pl + 1, TILE_SIZE, 1);
-  }
-  // Vertical plank divider
-  ctx.fillStyle = 'rgba(0,0,0,0.06)';
-  ctx.fillRect(x + 11, y, 1, TILE_SIZE);
-}
-
-// Asphalt street tile with lane markings
-function drawAsphaltTile(x, y, row, col) {
-  ctx.fillStyle = '#3d3d3d';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Asphalt texture
-  for (var i = 0; i < 5; i++) {
-    var gx = Math.floor(tileSeed(row, col, i + 10) * 20);
-    var gy = Math.floor(tileSeed(row, col, i + 20) * 20);
-    ctx.fillStyle = tileSeed(row, col, i + 5) > 0.5 ? 'rgba(55,55,55,0.4)' : 'rgba(30,30,30,0.3)';
-    ctx.fillRect(x + gx, y + gy, 2, 2);
-  }
-  // Yellow center dashed line on row 13
-  if (row === 13) {
-    if (col % 3 !== 0) {
-      ctx.fillStyle = '#e8b830';
-      ctx.fillRect(x, y + 10, TILE_SIZE, 3);
-      ctx.fillStyle = '#c89820';
-      ctx.fillRect(x, y + 12, TILE_SIZE, 1);
-    }
-  }
-  // Curb at top of street (row 12)
-  if (row === 12) {
-    ctx.fillStyle = '#8a8a8a';
-    ctx.fillRect(x, y, TILE_SIZE, 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(x, y, TILE_SIZE, 1);
-  }
-}
-
-// ============ GARDEN TILE RENDERING ============
-
-// Dispatch backyard garden tile rendering. Reuses the outside renderers
-// (lawn, facade, porch deck) plus garden-specific fence/soil/shed tiles.
-function drawGardenTile(tile, x, y, row, col) {
-  if (tile === T.WALL) {
-    if (row <= 2) {
-      drawFacadeTile(x, y, Math.min(row, 2), col);
-    } else {
-      drawFenceTile(x, y, row, col);
-    }
-  } else if (tile === T.DOOR) {
-    // Siding behind the sliding patio door (door sprite drawn on top)
-    drawFacadeTile(x, y, 2, col);
-  } else if (tile === T.COUNTER) {
-    drawSoilTile(x, y, row, col);
-  } else if (tile === T.FURNITURE) {
-    if (col >= 16) {
-      drawCatioTile(x, y, row, col);
-    } else {
-      drawShedTile(x, y, row, col);
-    }
-  } else if (tile === T.FLOOR || tile === T.INTERACT) {
-    // Wooden deck in front of the house, lawn everywhere else
-    if (row <= 4 && col >= 5 && col <= 14) {
-      drawPorchTile(x, y, row, col);
-    } else {
-      drawLawnTile(x, y, row, col);
-    }
-  } else {
-    ctx.fillStyle = '#888';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  }
-  ctx.strokeStyle = 'rgba(0,0,0,0.03)';
-  ctx.lineWidth = 0.5;
-  ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
-}
-
-// Wooden privacy fence tile (lawn peeks through at the bottom)
-function drawFenceTile(x, y, row, col) {
-  drawLawnTile(x, y, row, col);
-  // Planks
-  ctx.fillStyle = '#9a7448';
-  ctx.fillRect(x, y, TILE_SIZE, 19);
-  for (var p = 0; p < TILE_SIZE; p += 6) {
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x + p, y, 1, 19);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.fillRect(x + p + 1, y, 1, 19);
-  }
-  // Top rail
-  ctx.fillStyle = '#7a5a38';
-  ctx.fillRect(x, y, TILE_SIZE, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.1)';
-  ctx.fillRect(x, y, TILE_SIZE, 1);
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
-  ctx.fillRect(x, y + 19, TILE_SIZE, 2);
-}
-
-// Raised garden bed: dark soil in a wooden frame, with seeded sprouts
-function drawSoilTile(x, y, row, col) {
-  ctx.fillStyle = '#6b4a2e';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Furrow lines
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
-  for (var f = 5; f < TILE_SIZE; f += 6) {
-    ctx.fillRect(x + 2, y + f, TILE_SIZE - 4, 1);
-  }
-  // Wooden frame
-  ctx.fillStyle = '#8b6f47';
-  ctx.fillRect(x, y, TILE_SIZE, 2);
-  ctx.fillRect(x, y + TILE_SIZE - 2, TILE_SIZE, 2);
-  ctx.fillRect(x, y, 2, TILE_SIZE);
-  ctx.fillRect(x + TILE_SIZE - 2, y, 2, TILE_SIZE);
-  // A few green sprouts at seeded positions
-  ctx.fillStyle = '#4a9c3f';
-  for (var s = 0; s < 3; s++) {
-    var sx = 4 + Math.floor(tileSeed(row, col, s + 10) * 15);
-    var sy = 5 + Math.floor(tileSeed(row, col, s + 20) * 13);
-    ctx.fillRect(x + sx, y + sy, 2, 3);
-    ctx.fillRect(x + sx - 1, y + sy, 1, 2);
-    ctx.fillRect(x + sx + 2, y + sy, 1, 2);
-  }
-}
-
-// Garden shed body tile — wooden walls with a simple roof strip on top
-function drawShedTile(x, y, row, col) {
-  ctx.fillStyle = '#7a5a3a';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Vertical plank lines
-  for (var p = 4; p < TILE_SIZE; p += 6) {
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x + p, y, 1, TILE_SIZE);
-  }
-  // Roof strip on the shed's top row
-  if (row === 11) {
-    ctx.fillStyle = '#5a4030';
-    ctx.fillRect(x, y, TILE_SIZE, 7);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(x, y, TILE_SIZE, 1);
-    ctx.fillStyle = 'rgba(0,0,0,0.15)';
-    ctx.fillRect(x, y + 6, TILE_SIZE, 1);
-  }
-}
-
-// Catio frame tile — dark posts with see-through mesh over the lawn
-function drawCatioTile(x, y, row, col) {
-  drawLawnTile(x, y, row, col);
-  ctx.fillStyle = 'rgba(60,50,40,0.35)';
-  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  // Frame posts
-  ctx.fillStyle = '#4a3a2a';
-  ctx.fillRect(x, y, TILE_SIZE, 2);
-  ctx.fillRect(x, y + TILE_SIZE - 2, TILE_SIZE, 2);
-  ctx.fillRect(x, y, 2, TILE_SIZE);
-  ctx.fillRect(x + TILE_SIZE - 2, y, 2, TILE_SIZE);
-  // Mesh
-  ctx.strokeStyle = 'rgba(220,220,220,0.3)';
-  ctx.lineWidth = 0.5;
-  for (var m = 4; m < TILE_SIZE; m += 4) {
-    ctx.beginPath();
-    ctx.moveTo(x + m, y + 2);
-    ctx.lineTo(x + m, y + TILE_SIZE - 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x + 2, y + m);
-    ctx.lineTo(x + TILE_SIZE - 2, y + m);
-    ctx.stroke();
-  }
-}
-
-// Outside overlay — roof gable, chimney, porch beam, curb
-function drawOutsideOverlay() {
-  if (gameState.currentFloor !== FLOOR_IDS.OUTSIDE) return;
-  var houseL = 4 * TILE_SIZE;
-  var houseR = 16 * TILE_SIZE;
-  var houseW = houseR - houseL;
-  var houseCenter = houseL + houseW / 2;
-
-  // Triangular roof gable
-  ctx.fillStyle = '#4d2815';
-  ctx.beginPath();
-  ctx.moveTo(houseL - 4, TILE_SIZE);
-  ctx.lineTo(houseCenter, -4);
-  ctx.lineTo(houseR + 4, TILE_SIZE);
-  ctx.closePath();
-  ctx.fill();
-
-  // Roof edge outline
-  ctx.strokeStyle = '#3a1808';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(houseL - 4, TILE_SIZE);
-  ctx.lineTo(houseCenter, -4);
-  ctx.lineTo(houseR + 4, TILE_SIZE);
-  ctx.stroke();
-  ctx.lineWidth = 1;
-
-  // Eave overhang shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  ctx.fillRect(houseL - 4, TILE_SIZE, houseW + 8, 3);
-
-  // Chimney
-  var chimX = houseR - 2.5 * TILE_SIZE;
-  ctx.fillStyle = '#7a4a2e';
-  ctx.fillRect(chimX, -2, 14, 16);
-  ctx.fillStyle = '#8b5a3e';
-  ctx.fillRect(chimX - 1, -2, 16, 3);
-  ctx.fillStyle = 'rgba(0,0,0,0.15)';
-  ctx.fillRect(chimX, 13, 14, 1);
-
-  // House number on facade (row 2, left of door)
-  ctx.fillStyle = '#f5f0e0';
-  ctx.font = 'bold 7px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('742', houseL + 16, 2 * TILE_SIZE + 14);
-  ctx.textAlign = 'left';
-
-  // Porch overhang beam
-  ctx.fillStyle = '#8b6f50';
-  ctx.fillRect(houseL, 3 * TILE_SIZE - 2, houseW, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(houseL, 3 * TILE_SIZE - 2, houseW, 1);
-
-  // Porch shadow on porch floor
-  ctx.fillStyle = 'rgba(0,0,0,0.06)';
-  ctx.fillRect(houseL, 3 * TILE_SIZE, houseW, TILE_SIZE);
-
-  // Porch steps (row 4, between porch and walkway)
-  var stepsX = 8 * TILE_SIZE;
-  var stepsY = 4 * TILE_SIZE;
-  ctx.fillStyle = '#b0a490';
-  ctx.fillRect(stepsX, stepsY, 3 * TILE_SIZE, 4);
-  ctx.fillStyle = '#a09480';
-  ctx.fillRect(stepsX, stepsY + 4, 3 * TILE_SIZE, 4);
-  ctx.fillStyle = 'rgba(0,0,0,0.08)';
-  ctx.fillRect(stepsX, stepsY + 7, 3 * TILE_SIZE, 1);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(stepsX, stepsY, 3 * TILE_SIZE, 1);
-
-  // Sidewalk curb (between sidewalk and street)
-  ctx.fillStyle = '#999';
-  ctx.fillRect(0, 12 * TILE_SIZE - 2, CANVAS_W, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.15)';
-  ctx.fillRect(0, 12 * TILE_SIZE - 2, CANVAS_W, 1);
-
-  // Walkway edge detail (subtle border between concrete and lawn)
-  ctx.fillStyle = 'rgba(100,90,80,0.15)';
-  for (var wr = 5; wr <= 10; wr++) {
-    ctx.fillRect(9 * TILE_SIZE - 1, wr * TILE_SIZE, 1, TILE_SIZE);
-    ctx.fillRect(11 * TILE_SIZE, wr * TILE_SIZE, 1, TILE_SIZE);
-  }
 }
 
 function drawTile(floor, row, col) {
@@ -4174,12 +3666,12 @@ function drawFurnitureBlock(floor, row, col, x, y) {
 }
 
 function drawInteractables(floor) {
-  const indoors = gameState.currentFloor !== FLOOR_IDS.OUTSIDE && gameState.currentFloor !== FLOOR_IDS.GARDEN;
   for (const obj of floor.interactables) {
     const x = obj.col * TILE_SIZE;
     const y = obj.row * TILE_SIZE;
-    if (indoors && typeof ART !== 'undefined' && ART.drawInteractable(obj, x, y)) continue;
+    if (typeof ART !== 'undefined' && ART.drawInteractable(obj, x, y)) continue;
 
+    // Interactable furniture (the piano, the beds) is drawn with the room.
     switch (obj.type) {
       case 'cupboard_empty':
       case 'cupboard_purrpops':
@@ -4206,26 +3698,8 @@ function drawInteractables(floor) {
       case 'dining_table':
         SPRITES.diningTable(x, y);
         break;
-      case 'cat_alice':
-        SPRITES.catTree(x, y);
-        if (!gameState.flags.alice_fed) {
-          SPRITES.cat(x, y - 4, CAT_COLORS.alice[0], CAT_COLORS.alice[1], 'alice');
-        }
-        break;
       case 'front_door':
         SPRITES.door(x, y, !gameState.flags.front_door_unlocked);
-        break;
-      case 'cat_olive':
-        SPRITES.treadmill(x, y);
-        if (!gameState.flags.olive_fed) {
-          SPRITES.cat(x, y - 2, CAT_COLORS.olive[0], CAT_COLORS.olive[1], 'olive');
-        }
-        break;
-      case 'cat_beatrice':
-        SPRITES.bed(x, y, true);
-        if (!gameState.flags.beatrice_fed) {
-          SPRITES.cat(x + 2, y + 6, CAT_COLORS.beatrice[0], CAT_COLORS.beatrice[1], 'beatrice');
-        }
         break;
       case 'sofa_blanket':
         // Draw wide 3-seat sofa: interactive tile is the rightmost cushion (col 5),
@@ -4310,12 +3784,6 @@ function drawInteractables(floor) {
       case 'reading_chair':
         SPRITES.armchair(x, y);
         break;
-      case 'bathroom_mirror':
-        SPRITES.mirror(x, y);
-        break;
-      case 'towel_rack':
-        SPRITES.genericItem(x, y, '#c0c0c0', '#fff');
-        break;
       case 'rug':
         SPRITES.genericItem(x, y, '#8b0000', '#dc143c');
         break;
@@ -4377,9 +3845,6 @@ function drawInteractables(floor) {
       }
 
       // Basement items
-      case 'weights':
-        SPRITES.weights(x, y);
-        break;
       case 'exercise_bike':
         SPRITES.exerciseBike(x, y);
         break;
@@ -4397,9 +3862,6 @@ function drawInteractables(floor) {
         break;
       case 'laundry_basket_storage':
         SPRITES.genericItem(x, y, '#deb887', '#d2691e');
-        break;
-      case 'cleaning_supplies':
-        SPRITES.genericItem(x, y, '#ffff00', '#32cd32');
         break;
       case 'pool_table':
         SPRITES.poolTable(x, y);
@@ -4691,20 +4153,8 @@ function drawInteractables(floor) {
 
 function drawPlayer() {
   const p = gameState.player;
-  let px, py;
-
-  if (gameState.moving) {
-    const fromX = gameState.moveFrom.col * TILE_SIZE;
-    const fromY = gameState.moveFrom.row * TILE_SIZE;
-    const toX = gameState.moveTo.col * TILE_SIZE;
-    const toY = gameState.moveTo.row * TILE_SIZE;
-    const t = gameState.moveProgress / TILE_SIZE;
-    px = fromX + (toX - fromX) * t;
-    py = fromY + (toY - fromY) * t;
-  } else {
-    px = p.col * TILE_SIZE;
-    py = p.row * TILE_SIZE;
-  }
+  const at = getPlayerPixel();
+  const px = at.x, py = at.y;
 
   // Record the trail (center of the player) so followers can chase it.
   trailPush(px + TILE_SIZE / 2, py + TILE_SIZE / 2, p.facing);
@@ -4712,24 +4162,21 @@ function drawPlayer() {
   SPRITES.player(px, py, p.facing, gameState.moving);
 }
 
-// Draw the cats that follow Marice, spaced out along her recent path.
-function drawFollowers() {
-  const followers = getFollowers();
-  if (followers.length === 0 || playerTrail.length === 0) return;
-
-  // Draw farthest cat first so nearer cats overlap on top (depth feel).
-  for (let i = followers.length - 1; i >= 0; i--) {
-    const name = followers[i];
-    const colors = CAT_COLORS[name] || ['#bbb', '#eee'];
-    const idx = Math.min((i + 1) * FOLLOWER_GAP, playerTrail.length - 1);
-    const sample = playerTrail[idx];
-    if (!sample) continue;
-    // Gentle hop while the parade is on the move.
-    const hop = gameState.moving ? Math.abs(Math.sin((animTimer + i * 7) * 0.3)) * 2 : 0;
-    const cx = sample.x - TILE_SIZE / 2;
-    const cy = sample.y - TILE_SIZE / 2 - hop;
-    SPRITES.cat(cx, cy, colors[0], colors[1], name);
-  }
+// Draw Marice and the cats trailing along her recent path, nearest to the
+// viewer last so they overlap correctly.
+function drawCast() {
+  const cast = [{ y: getPlayerPixel().y + TILE_SIZE / 2, draw: drawPlayer }];
+  getFollowers().forEach(function (name, i) {
+    const playing = getPlayingCat(name);
+    const sample = playing || playerTrail[Math.min((i + 1) * FOLLOWER_GAP, playerTrail.length - 1)];
+    if (!sample) return;
+    cast.push({
+      y: sample.y - 0.5, // Marice stands in front when they share a spot
+      draw: function () { drawFollowerCat(name, sample.x, sample.y, sample.facing, playing); }
+    });
+  });
+  cast.sort(function (a, b) { return a.y - b.y; });
+  cast.forEach(function (c) { c.draw(); });
 }
 
 function drawRoomLabels(floorId) {
@@ -4750,8 +4197,8 @@ function drawRoomLabels(floorId) {
       ctx.fillStyle = 'rgba(55,32,20,0.42)';
       ctx.fillText(label.text, x, y);
     } else {
-      ctx.font = '8px monospace';
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.font = 'italic bold 8px Georgia, serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
       ctx.fillText(label.text, x, label.row * TILE_SIZE - 6);
     }
   }
@@ -4920,8 +4367,10 @@ function drawMinimap() {
   var padding = 4;
   var mapW = MAP_COLS * dotSize;
   var mapH = MAP_ROWS * dotSize;
-  var offsetX = CANVAS_W - mapW - padding - 2;
-  var offsetY = padding + 2;
+  // The frame extends 2px left and 12px above this origin (see the cache), so
+  // leave room for its title and for the canvas's rounded corner.
+  var offsetX = viewW - mapW - padding - 4;
+  var offsetY = padding + 14;
 
   // Static frame + tiles from the per-floor cache
   ensureMinimapCache(floor, offsetX, offsetY, mapW, mapH, dotSize);
@@ -4934,7 +4383,7 @@ function drawMinimap() {
     if (obj.type === 'cat_alice' || obj.type === 'cat_olive' || obj.type === 'cat_beatrice') {
       var catName = obj.type.replace('cat_', '');
       var isFed = gameState.flags[catName + '_fed'];
-      var catColor = CAT_COLORS[catName][catName === 'beatrice' ? 1 : 0];
+      var catColor = CAT_COLORS[catName];
       var cx2 = offsetX + obj.col * dotSize;
       var cy2 = offsetY + obj.row * dotSize;
       // Ring: gold if fed, white if not
@@ -4947,10 +4396,11 @@ function drawMinimap() {
   }
 
   // Draw objective ping marker (pulsing ring)
-  if (objectivePing && Date.now() < objectivePingUntil && objectivePing.floorId === gameState.currentFloor) {
+  var ping = getVisiblePing();
+  if (ping) {
     var pulse = (Math.sin(animTimer * 0.22) + 1) / 2; // 0..1
-    var ox = offsetX + objectivePing.col * dotSize;
-    var oy = offsetY + objectivePing.row * dotSize;
+    var ox = offsetX + ping.col * dotSize;
+    var oy = offsetY + ping.row * dotSize;
     ctx.strokeStyle = 'rgba(255,215,0,' + (0.35 + pulse * 0.35) + ')';
     ctx.lineWidth = 1;
     ctx.strokeRect(ox - 1, oy - 1, dotSize + 2, dotSize + 2);
@@ -4972,10 +4422,11 @@ function drawObjectivePingWorld() {
     objectivePingUntil = 0;
     return;
   }
-  if (objectivePing.floorId !== gameState.currentFloor) return;
+  var ping = getVisiblePing();
+  if (!ping) return;
 
-  var tx = objectivePing.col * TILE_SIZE;
-  var ty = objectivePing.row * TILE_SIZE;
+  var tx = ping.col * TILE_SIZE;
+  var ty = ping.row * TILE_SIZE;
   var cx = tx + TILE_SIZE / 2;
   var cy = ty + TILE_SIZE / 2;
   var pulse = (Math.sin(animTimer * 0.22) + 1) / 2; // 0..1
@@ -4988,6 +4439,35 @@ function drawObjectivePingWorld() {
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// When the follow camera leaves the pinged tile off screen, point towards it
+// from the nearest edge.
+function drawObjectivePointer() {
+  var ping = getVisiblePing();
+  if (!ping) return;
+  var x = ping.col * TILE_SIZE + TILE_SIZE / 2 - camera.x;
+  var y = ping.row * TILE_SIZE + TILE_SIZE / 2 - camera.y;
+  if (x >= 0 && x <= viewW && y >= 0 && y <= viewH) return;
+  var inset = 18;
+  var px = Math.max(inset, Math.min(viewW - inset, x));
+  var py = Math.max(inset, Math.min(viewH - inset, y));
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(Math.atan2(y - py, x - px));
+  ctx.translate(Math.sin(animTimer * 0.2) * 2, 0);
+  ctx.fillStyle = '#ffd765';
+  ctx.strokeStyle = 'rgba(40,24,16,0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(9, 0);
+  ctx.lineTo(-5, -8);
+  ctx.lineTo(-2, 0);
+  ctx.lineTo(-5, 8);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
   ctx.restore();
 }
@@ -5021,8 +4501,8 @@ function ensureFloorCache() {
     drawInteriorObjects(floor);
     if (gameState.currentFloor === FLOOR_IDS.MAIN && !gameState.flags.laundry_cleared) drawLaundryAvalanche();
   }
+  if (!indoors) drawOutdoorObjects(gameState.currentFloor);
   drawRoomLabels(gameState.currentFloor);
-  drawOutsideOverlay();
   ctx = mainCtx;
   floorCacheKey = key;
 }
@@ -5052,14 +4532,17 @@ function getVignetteCanvas(outerAlpha) {
 function render() {
   const floor = getCurrentFloor();
 
-  // Clear (all drawing below is in logical 480x360 coordinates)
+  // Clear (all drawing below is in logical world coordinates)
   ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
-  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.clearRect(0, 0, viewW, viewH);
+  updateCamera();
 
   // Apply screen shake offset
   var shake = getShakeOffset();
   ctx.save();
   ctx.translate(shake.x, shake.y);
+  ctx.save();
+  ctx.translate(-camera.x, -camera.y);
 
   // Draw the pre-rendered static layer (tiles, room labels, outside overlay)
   ensureFloorCache();
@@ -5071,14 +4554,14 @@ function render() {
   // Draw interactables
   drawInteractables(floor);
 
-  // Draw objective ping (if any)
+  // Draw objective ping (if any) and the tap-to-walk destination
   drawObjectivePingWorld();
+  drawWalkMarker();
 
-  // Draw the trailing cat parade behind Marice
-  drawFollowers();
+  // Draw Marice and her trailing cat parade
+  drawCast();
 
-  // Draw player
-  drawPlayer();
+  drawLaserDot();
 
   // Draw particles on top
   drawParticles();
@@ -5104,8 +4587,11 @@ function render() {
 
   // Draw dynamic lighting
   drawLighting(floor);
+  drawOutdoorLife(gameState.currentFloor);
+  ctx.restore();
 
-  // Draw minimap
+  // Overlays fixed to the screen rather than the world
+  drawObjectivePointer();
   drawMinimap();
 
   // Restore from screen shake before vignette
@@ -5113,7 +4599,7 @@ function render() {
 
   // Draw subtle vignette effect (not affected by shake) from the cache
   const vignetteOuterAlpha = gameState.currentFloor === FLOOR_IDS.BASEMENT ? 0.12 : 0.18;
-  ctx.drawImage(getVignetteCanvas(vignetteOuterAlpha), 0, 0);
+  ctx.drawImage(getVignetteCanvas(vignetteOuterAlpha), 0, 0, viewW, viewH);
 }
 
 // Pulsing corner brackets around whatever Marice is facing.
@@ -5238,6 +4724,7 @@ document.addEventListener('focusin', function (e) {
 });
 
 function resetGameInput() {
+  cancelWalkPath();
   Object.keys(keysDown).forEach(function (key) { keysDown[key] = false; });
   inputGeneration++;
   // Cancel a partial step at its last committed tile, without creating a save.
@@ -5293,12 +4780,14 @@ function updateStep() {
       startDialogue('intro', null, null);
       return;
     }
-    // Handle continuous input
-    if (!dialogueActive && !gameState.moving) {
+    // Handle continuous input. With the laser out, directions steer the dot.
+    updateLaser();
+    if (!isLaserOn() && !gameState.moving) {
       if (keysDown['ArrowUp'] || keysDown['KeyW']) tryMove('up');
       else if (keysDown['ArrowDown'] || keysDown['KeyS']) tryMove('down');
       else if (keysDown['ArrowLeft'] || keysDown['KeyA']) tryMove('left');
       else if (keysDown['ArrowRight'] || keysDown['KeyD']) tryMove('right');
+      else followWalkPath();
     }
     updateMovement();
     updateParticles();
@@ -5385,6 +4874,11 @@ document.addEventListener('keydown', function (e) {
     return;
   }
   if (screen === 'menu' || screen === 'paused') return;
+  if (e.code === 'KeyL' && screen === 'exploration' && !e.repeat) {
+    toggleLaser();
+    e.preventDefault();
+    return;
+  }
   if (e.code === 'KeyH' && screen === 'exploration' && !e.repeat) {
     showHintAndPing();
     e.preventDefault();
@@ -5404,7 +4898,10 @@ document.addEventListener('keydown', function (e) {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
     e.preventDefault();
     // A key held across a blocking screen needs a fresh press after it closes.
-    if (!e.repeat) keysDown[e.code] = true;
+    if (!e.repeat) {
+      cancelWalkPath();
+      keysDown[e.code] = true;
+    }
     return;
   }
   if (['KeyE', 'Space', 'Enter'].includes(e.code)) {
@@ -5474,10 +4971,11 @@ function setupMobileControls() {
       e.preventDefault();
       if (getGameScreen() !== 'exploration') return;
       markPlayerActivity();
+      cancelWalkPath();
       clearDpadKeys();
       keysDown[codeByDir[dir]] = true;
       // Ensure immediate response on tap (not just "held" movement).
-      if (!dialogueActive && !gameState.moving && !gamePaused) {
+      if (!isLaserOn() && !gameState.moving) {
         tryMove(dir);
       }
       if (btn.setPointerCapture && e.pointerId !== undefined) {
@@ -5541,8 +5039,8 @@ function setupMobileControls() {
 }
 
 // Drag/swipe-to-move directly on the canvas — a touch joystick anchored at the
-// point you press. A quick tap (no drag) acts as INTERACT, so you can pet a cat
-// or open a door without reaching for the buttons.
+// point you press. A quick tap (or click) walks Marice there, investigating
+// whatever was tapped. With the laser out, the pointer aims the dot instead.
 function setupSwipeControls() {
   if (!canvas) return;
 
@@ -5576,9 +5074,16 @@ function setupSwipeControls() {
     startY = pt.clientY;
     startT = Date.now();
     markPlayerActivity();
+    if (isLaserOn()) aimLaserAt(startX, startY);
   }
 
   function onMove(e) {
+    if (isLaserOn() && getGameScreen() === 'exploration') {
+      var aim = e.touches ? e.touches[0] : e;
+      aimLaserAt(aim.clientX, aim.clientY);
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     if (!active) return;
     if (gestureGeneration !== inputGeneration || getGameScreen() !== 'exploration') {
       active = false;
@@ -5594,6 +5099,7 @@ function setupSwipeControls() {
     var dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
     if (dir !== curDir) {
       clearDir();
+      cancelWalkPath();
       curDir = dir;
       keysDown[codeByDir[dir]] = true;
       if (!gameState.moving) tryMove(dir);
@@ -5607,9 +5113,7 @@ function setupSwipeControls() {
       gestureGeneration === inputGeneration && getGameScreen() === 'exploration' &&
       !dragged && (Date.now() - startT) < TAP_TIME;
     clearDir();
-    if (wasTap && !dialogueActive && !gamePaused) {
-      if (!checkLaundryInteraction()) tryInteract();
-    }
+    if (wasTap && !isLaserOn()) handleWorldTap(startX, startY);
   }
 
   if (window.PointerEvent) {
@@ -5752,7 +5256,8 @@ function validateSavedGame(data) {
     cat_toys_found: ['jingle_ball', 'feather_wand', 'laser_pointer'],
     diary_pages_found: DIARY_PAGE_IDS,
     evidence: EVIDENCE.map(function (ev) { return ev.id; }),
-    chapters_seen: Object.keys(CHAPTERS)
+    chapters_seen: Object.keys(CHAPTERS),
+    catnip_clues: Object.keys(CATNIP_CLUES)
   };
   Object.keys(suppliedFlags).forEach(function (key) {
     requireValid(Object.prototype.hasOwnProperty.call(DEFAULT_FLAGS, key), 'The saved progress contains unsupported fields.');
@@ -5762,9 +5267,9 @@ function validateSavedGame(data) {
       flags[key] = value;
     } else if (Object.prototype.hasOwnProperty.call(collectionIds, key)) {
       flags[key] = Array.from(new Set(list(value, collectionIds[key], 'The saved collections contain invalid entries.')));
-    } else if (key === 'pet_count') {
-      requireValid(Number.isSafeInteger(value) && value >= 0, 'The saved pet count is invalid.');
-      flags.pet_count = value;
+    } else if (typeof DEFAULT_FLAGS[key] === 'number') {
+      requireValid(Number.isSafeInteger(value) && value >= 0, 'A saved counter is invalid.');
+      flags[key] = value;
     } else if (key === 'verdict') {
       requireValid(value === null || VERDICTS.some(function (v) { return v.id === value; }), 'The saved verdict is not supported.');
       flags.verdict = value;
@@ -5880,7 +5385,7 @@ function saveSettings() {
     musicVolume: document.getElementById('music-volume').value,
     screenShake: document.getElementById('screen-shake').checked,
     particleEffects: document.getElementById('particle-effects').checked,
-    crtOverlay: document.getElementById('crt-overlay-enabled') ? document.getElementById('crt-overlay-enabled').checked : true,
+    followCamera: document.getElementById('follow-camera') ? document.getElementById('follow-camera').checked : true,
     typewriterSound: document.getElementById('typewriter-sound') ? document.getElementById('typewriter-sound').checked : true,
     instantDialogue: document.getElementById('instant-dialogue') ? document.getElementById('instant-dialogue').checked : false,
     musicMute: document.getElementById('music-mute') ? document.getElementById('music-mute').checked : false
@@ -5890,11 +5395,6 @@ function saveSettings() {
   } catch (e) { }
 }
 
-function applyCrtSetting() {
-  var cb = document.getElementById('crt-overlay-enabled');
-  var el = document.getElementById('crt-overlay');
-  if (el) el.style.display = (cb && !cb.checked) ? 'none' : '';
-}
 
 function loadSettings() {
   try {
@@ -5905,13 +5405,10 @@ function loadSettings() {
       if (reduceMotion) {
         var screenShake = document.getElementById('screen-shake');
         var particleEffects = document.getElementById('particle-effects');
-        var crtCb = document.getElementById('crt-overlay-enabled');
         var instantCb = document.getElementById('instant-dialogue');
         if (screenShake) screenShake.checked = false;
         if (particleEffects) particleEffects.checked = false;
-        if (crtCb) crtCb.checked = false;
         if (instantCb) instantCb.checked = true;
-        applyCrtSetting();
       }
       return;
     }
@@ -5938,10 +5435,9 @@ function loadSettings() {
     if (settings.particleEffects !== undefined) {
       particleEffects.checked = settings.particleEffects;
     }
-    var crtCb = document.getElementById('crt-overlay-enabled');
-    if (crtCb && settings.crtOverlay !== undefined) {
-      crtCb.checked = settings.crtOverlay;
-      applyCrtSetting();
+    var cameraCb = document.getElementById('follow-camera');
+    if (cameraCb && settings.followCamera !== undefined) {
+      cameraCb.checked = settings.followCamera;
     }
     var twCb = document.getElementById('typewriter-sound');
     if (twCb && settings.typewriterSound !== undefined) {

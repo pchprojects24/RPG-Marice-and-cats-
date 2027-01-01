@@ -92,7 +92,10 @@ test('arrival clears interpolation and held inputs, resets followers, and saves 
   assert.equal(g.run("JSON.stringify(gameState.player)"),'{"row":7,"col":17,"facing":"left"}');
   assert.equal(g.run('gameState.moveFrom === null && gameState.moveTo === null && gameState.moveProgress === 0'),true);
   assert.equal(g.run('Object.values(keysDown).some(Boolean)'),false);
-  assert.equal(g.run("playerTrail.every(p=>p.x===17*TILE_SIZE+TILE_SIZE/2 && p.y===7*TILE_SIZE+TILE_SIZE/2 && p.facing==='left')"),true);
+  // The trail starts at Marice and fans out over open floor, tile by tile.
+  assert.equal(g.run("playerTrail[0].x===17.5*TILE_SIZE && playerTrail[0].y===7.5*TILE_SIZE && playerTrail[0].facing==='left'"),true);
+  assert.equal(g.run("playerTrail.length===TRAIL_MAX && playerTrail.every((p,i)=>!i||Math.hypot(p.x-playerTrail[i-1].x,p.y-playerTrail[i-1].y)<=2)"),true);
+  assert.equal(g.run("playerTrail.every(p=>!isTileBlocked(getCurrentFloor(),Math.round(p.y/TILE_SIZE-.5),Math.round(p.x/TILE_SIZE-.5)))"),true);
   const saved = JSON.parse(g.storage.get(SAVE_KEY));
   assert.equal(saved.currentFloor,'main');
   assert.deepEqual(saved.player,{row:7,col:17,facing:'left'});

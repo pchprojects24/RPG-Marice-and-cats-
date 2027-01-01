@@ -4,9 +4,9 @@ A cozy Zelda-style 2D top-down **detective adventure**.
 
 **The premise:** Marice was gone for twenty minutes. She came home to a crime scene — the treat jar knocked on its side, empty, a trail of crumbs... and all three cats mysteriously "hiding" in different corners of the house, each acting *very* innocent. Put on your detective coat and crack the case:
 
-- **Alice** — *the Witness.* A sleek black-and-white tuxedo who saw everything from her cat tree. Bills by the Purrpop.
-- **Olive** — *the Muscle.* A big fluffy white girl, found on the treadmill at the end of the crumb trail. Claims she was "doing zoomies."
-- **Beatrice** — *the Mastermind.* A long-haired black cat, currently disguised as a blanket. Will trade a full confession for a Shrimp & Salmon Feast — if you can prove you've cracked the case.
+- **Alice** — *the Witness.* White, with a black mask over one eye and a smudge down her nose. Saw everything from her cat tree. Bills by the Purrpop.
+- **Olive** — *the Muscle.* A big fluffy white girl with a brown tabby cap, a pink nose and a dark bushy tail. Found on the treadmill at the end of the crumb trail. Claims she was "doing zoomies."
+- **Beatrice** — *the Mastermind.* A long-haired black cat with enormous whiskers and a huge white bib, currently disguised as a blanket. Will trade a full confession for a Shrimp & Salmon Feast — if you can prove you've cracked the case.
 
 Interrogate the suspects, follow the clues floor by floor, and deliver the only possible verdict: **guilty of being adorable** — sentenced to dinner on time and a lifetime of snuggles.
 
@@ -17,10 +17,11 @@ Interrogate the suspects, follow the clues floor by floor, and deliver the only 
 
 ## Controls
 
+- **Mouse or touch:** tap or click anywhere to walk there. Tap a clue, a door or a cat and Marice walks over and investigates.
 - **Keyboard:** WASD or Arrow keys to move (grid-based). **E** / **Space** / **Enter** to interact, pet a cat, or advance dialogue.
-- **Helpful keys:** **H** for hint + objective ping, **Q** for the Case Log, **P** to pause.
-- **Mobile:** Swipe/drag anywhere on the game to move (touch joystick), or use the on-screen D-pad. A quick **tap** on the screen interacts/pets — or use the **INTERACT** button. In landscape the controls move to the side gutters so the game fills the screen height.
-- **Choices:** when a question appears, pick with **1–3**, the arrow keys + **Enter**, or tap an answer.
+- **Helpful keys:** **H** for hint + objective ping, **Q** for the Case Log, **P** to pause, **L** for the laser pointer once you've found it.
+- **Mobile:** Swipe/drag anywhere on the game to move (touch joystick), or use the on-screen D-pad. On small screens the camera follows Marice so everything is big enough to see; **Settings → Follow Camera on Small Screens** turns that off. In landscape the controls move to the side gutters so the game fills the screen height.
+- **Choices:** when a question appears, pick with the number keys, the arrow keys + **Enter**, or tap an answer.
 
 ## How to crack the case
 
@@ -30,14 +31,14 @@ Interrogate the suspects, follow the clues floor by floor, and deliver the only 
 4. Confront **Olive** under the treadmill — caught red-pawed in a pile of crumbs. Interrogation snacks (more Purrpops) make her talk.
 5. Olive flips on the mastermind and hands over a **Laundry Basket** — use it to clear the staged laundry avalanche blocking the stairs.
 6. Upstairs, follow the trail of long black fur to the mastermind **Beatrice** ("I am a blanket") and bring her a **Shrimp & Salmon Feast** from the kitchen.
-7. **Lay out the case:** Beatrice won't confess until you name the lookout, the muscle, and the brains. Wrong guesses earn some sass and another try.
+7. **Lay out the case:** Beatrice won't confess until you name the lookout, the muscle, and the brains. Then she asks for proof, and you have to present the right exhibit from your Case Log. Wrong guesses earn some sass and another try.
 8. Hear the confession (and what they left on your pillow), then **choose the verdict** — each sentence changes the **Case Closed** ending. Hit **Keep Playing** to free-roam with your three convicted felons.
 
 The case unfolds in chapters — *Prologue: Twenty Minutes*, *The Scene of the Crime*, *The Muscle*, *The Blanket*, and an *Epilogue* in the garden.
 
 ### Evidence board
 
-Seven pieces of evidence fill the **Case Log** (Q) as you investigate: the tipped treat jar on the kitchen island, the pet cam someone turned to face the wall, the crumb trail to the basement, both suspects' statements, the staged laundry avalanche, and the signed confession. Inspecting the crime scene is optional, but it's how you know the answers before Beatrice asks.
+Seven pieces of evidence fill the **Case Log** (Q) as you investigate: the tipped treat jar on the kitchen island, the pet cam someone turned to face the wall, the crumb trail to the basement, both suspects' statements, the staged laundry avalanche, and the signed confession. Inspecting the crime scene is optional, but every exhibit you collect is one you can present when Beatrice demands proof.
 
 Every cat you win over **joins you and trails behind Marice** through the whole house. Walk up to one of your followers and press **INTERACT** (or tap) to **pet it** — purrs, hearts, and an affection counter tallied on the ending screen.
 
@@ -45,6 +46,13 @@ Optional side cases:
 
 - Recover the heist crew's **stashed toy loot** — three "confiscated" toys (jingle ball, feather wand, laser pointer) hidden around the house from previous, unprosecuted crimes.
 - Find the four pages of **Marice's diary** — one softly glowing page on each floor, each with a bit of backstory about how the girls came home.
+
+- **Play with the laser pointer.** With the laser pointer in hand and a cat in tow, press **L** (or 🔴) and steer the dot. Olive sprints, Alice stalks, and Beatrice is definitely not interested.
+- Solve **The Catnip Caper**, a second little mystery waiting in the garden after the ending. One clue per cat, one unexpected culprit.
+
+The ending screen awards a **detective rank** for the evidence, toys and diary pages you found, less a point for every wrong accusation.
+
+The cats have lives of their own: leave Marice standing still and they sit, wash, loaf and nap, each at her own pace.
 
 Each cat also has her own **voice**: Alice's prim meow, Olive's excited double chirp, and Beatrice's low dramatic drawl.
 
@@ -66,12 +74,12 @@ Each cat also has her own **voice**: Alice's prim meow, Olive's excited double c
 
 ## Required assets
 
-- **Portraits (optional):** For dialogue portraits, add 512×512 PNGs in `assets/portraits/`:
+- **Portraits (optional):** 512×512 dialogue portraits in `assets/portraits/`:
   - `marice_portrait_512.png`
-  - `alice_portrait_512.png`
-  - `olive_portrait_512.png`
-  - `beatrice_portrait_512.png`
-- **Ending:** The ending screen uses the same character portrait PNGs shown above.
+  - `alice_portrait_512.webp`
+  - `olive_portrait_512.webp`
+  - `beatrice_portrait_512.webp`
+- **Ending:** The ending screen uses the same portraits shown above.
 
 If portrait files are missing, dialogue still works; the portrait area is hidden.
 
@@ -82,7 +90,10 @@ The game ships a web-app manifest, so you can **Add to Home Screen** (Safari sha
 ## Tech
 
 - Vanilla JavaScript, HTML5 Canvas, CSS. No build step.
-- Hand-painted storybook key art and transparent character atlas live in `assets/art/`; gameplay falls back to the original procedural sprites if the atlas cannot load.
+- The title painting and Marice's sprite live in `assets/art/`; she falls back to a procedural sprite if the image cannot load.
+- `game-cats.js` draws the three cats live on the canvas from their real markings, in every pose: walking, sitting, washing, loafing, sleeping and pouncing.
+- `game-outdoors.js` paints the front yard and garden: lawn, paving, trees, the house, butterflies by day, fireflies and lit windows after dark.
+- `game-play.js` holds tap-to-walk, the laser pointer, the garden case, the piano and the detective rank.
 - `game-art.js` draws the interiors: room-aware floors (oak planks, checker tile, carpet, concrete), painted walls with depth, windows and picture frames, rugs, staircases, furniture and a sprite for every prop, plus story decals like the crumb trail and fur tufts that clear as the case is solved.
 - The world renders at 2× resolution so the art stays crisp when scaled to fill the screen.
 - Responsive investigation HUD, suspect portraits, redesigned dialogue staging, evidence satchel, and a mobile-specific title composition.
@@ -97,7 +108,7 @@ The game ships a web-app manifest, so you can **Add to Home Screen** (Safari sha
 - Keyboard, D-pad, and swipe input share screen checks: exploration stops behind menus, code entry, transitions, pause, and the ending. Held input is cleared when a blocking screen opens. Only a started or successfully continued game can save, and returning to the title cancels pending autosaves.
 - Floor changes allow one transition at a time. Restarting, loading, showing the ending, or returning to the title cancels both fade timers; already queued callbacks cannot affect a later game. Arrival positions are checked before the fade and again before arrival, and the new floor is saved immediately on arrival.
 - Hidden screens are inert and excluded from the accessibility tree. The active title or dialog owns keyboard focus; Tab wraps within it, and closing a panel returns to its opener or the game. Dialogue has a keyboard-focusable Continue button and announces complete lines independently of its visual typewriter.
-- Script load order: `data/maps.js` → `data/dialogue.js` → `game-engine.js` → `game-art.js` → `game-main.js`.
+- Script load order: `data/maps.js` → `data/dialogue.js` → `game-engine.js` → `game-art.js` → `game-cats.js` → `game-outdoors.js` → `game-play.js` → `game-main.js`.
 - Story data (dialogue, chapters, evidence, deduction questions, verdicts) lives in `data/dialogue.js`.
 
 ## Regression checks
@@ -123,4 +134,6 @@ malformed structures and values, unchanged stored bytes and live state on failur
 legacy defaults and repairs, valid destinations, and successful retry. Recovery
 checks cover snapshot rotation, invalid save protection, explicit recovery,
 archive preservation, storage-write failures, stale decisions, keyboard focus,
-and clearing case slots on a confirmed new game.
+and clearing case slots on a confirmed new game. Play checks cover reachability
+of every prop, the two-way front door, tap-to-walk, the laser, the evidence
+questions, the garden case across a reload, and every cat pose.

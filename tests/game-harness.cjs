@@ -108,7 +108,8 @@ function setup(options = {}) {
     clearInterval() {},
     requestAnimationFrame() {}
   });
-  for (const filename of ['data/maps.js', 'data/dialogue.js', 'game-engine.js', 'game-art.js', 'game-main.js']) {
+  for (const filename of ['data/maps.js', 'data/dialogue.js', 'game-engine.js', 'game-art.js', 'game-cats.js',
+    'game-outdoors.js', 'game-play.js', 'game-main.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, filename), 'utf8'), context, { filename });
   }
   return { run: source => vm.runInContext(source, context), timers, storage, elements, document, window };

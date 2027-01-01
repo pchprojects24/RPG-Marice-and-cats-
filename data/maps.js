@@ -111,8 +111,8 @@ const outsideInteractables = [
   { row: 4, col: 9, type: 'riddle_board', label: 'House Rules Plaque', sprite: 'board' },
   { row: 3, col: 7, type: 'welcome_mat', label: 'Welcome Mat', sprite: 'generic' },
   { row: 3, col: 11, type: 'porch_light', label: 'Porch Light', sprite: 'generic' },
-  { row: 5, col: 7, type: 'flower_bed', label: 'Flower Bed', sprite: 'flowers' },
-  { row: 5, col: 12, type: 'flower_bed', label: 'Flower Bed', sprite: 'flowers' },
+  { row: 5, col: 8, type: 'flower_bed', label: 'Flower Bed', sprite: 'flowers' },
+  { row: 5, col: 11, type: 'flower_bed', label: 'Flower Bed', sprite: 'flowers' },
   { row: 11, col: 14, type: 'mailbox', label: 'Mailbox', sprite: 'mailbox' },
   { row: 11, col: 7, type: 'diary_page_home', label: 'Crumpled Page', sprite: 'page' },
 ];
@@ -227,15 +227,19 @@ const mainFloorGrid = [
   [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
   // Row 13: bottom area
   [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-  // Row 14: bottom wall
-  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+  // Row 14: bottom wall (col 9 = front door)
+  [1,1,1,1,1,1,1,1,1,3,1,1,1,1,1,1,1,1,1,1]
 ];
 
 const mainFloorInteractables = [
+  // Back out to the porch and front yard
+  { row: 14, col: 9, type: 'house_front_door', label: 'Front Door', sprite: 'generic' },
+
   // Kitchen appliances
   { row: 3, col: 1, type: 'fridge', label: 'Fridge', sprite: 'fridge', dialogueKey: 'fridge' },
   // Kitchen cupboards (row 2, cols 1-4)
-  { row: 2, col: 1, type: 'cupboard_empty', label: 'Cupboard', sprite: 'cupboard' },
+  // The first one sits behind the fridge, so it is only scenery.
+  { row: 2, col: 1, type: 'cupboard_empty', label: 'Cupboard', sprite: 'cupboard', unreachable: true },
   { row: 2, col: 2, type: 'cupboard_purrpops', label: 'Cupboard', sprite: 'cupboard_treat' },
   { row: 2, col: 3, type: 'cupboard_empty', label: 'Cupboard', sprite: 'cupboard' },
   { row: 2, col: 4, type: 'cupboard_feast', label: 'Cupboard', sprite: 'cupboard_food' },
@@ -280,6 +284,11 @@ const mainFloorInteractables = [
 
   // Half-bath additional items
   { row: 10, col: 4, type: 'diary_page_alice', label: 'Diary Page', sprite: 'page' },
+  { row: 11, col: 1, type: 'bathroom_mirror', label: 'Bathroom Mirror', sprite: 'generic' },
+
+  // The keyboard in the living room (two tiles wide)
+  { row: 10, col: 12, type: 'piano', label: 'Piano', sprite: 'generic' },
+  { row: 10, col: 13, type: 'piano', label: 'Piano', sprite: 'generic' },
 ];
 
 // Stairs position for main floor
@@ -364,6 +373,11 @@ const basementInteractables = [
   { row: 13, col: 7, type: 'water_heater', label: 'Water Heater', sprite: 'heater' },
   { row: 10, col: 15, type: 'bookshelf_basement', label: 'Bookshelf', sprite: 'bookshelf' },
   { row: 12, col: 17, type: 'diary_page_olive', label: 'Diary Page', sprite: 'page' },
+  { row: 3, col: 16, type: 'weights', label: 'Weight Bench', sprite: 'generic' },
+  { row: 7, col: 16, type: 'dumbbells', label: 'Dumbbells', sprite: 'generic' },
+  { row: 7, col: 1, type: 'cleaning_supplies', label: 'Cleaning Supplies', sprite: 'generic' },
+  { row: 11, col: 7, type: 'towel_rack', label: 'Towels', sprite: 'generic' },
+  { row: 11, col: 15, type: 'beanbag', label: 'Beanbag', sprite: 'generic' },
 ];
 
 const basementStairs = {
@@ -444,6 +458,13 @@ const upstairsInteractables = [
   { row: 7, col: 10, type: 'plant_hallway', label: 'Potted Plant', sprite: 'plant' },
   { row: 4, col: 11, type: 'linen_closet', label: 'Linen Closet', sprite: 'closet' },
   { row: 1, col: 2, type: 'diary_page_beatrice', label: 'Under the Pillow', sprite: 'page' },
+  { row: 2, col: 2, type: 'my_bed', label: 'My Bed', sprite: 'generic' },
+  { row: 2, col: 3, type: 'my_bed', label: 'My Bed', sprite: 'generic' },
+  { row: 3, col: 7, type: 'cozy_bed', label: 'Cat Bed', sprite: 'generic' },
+  { row: 8, col: 3, type: 'computer', label: 'Computer', sprite: 'generic' },
+  { row: 9, col: 3, type: 'computer', label: 'Computer', sprite: 'generic' },
+  { row: 10, col: 14, type: 'bathroom_mirror', label: 'Bathroom Mirror', sprite: 'generic' },
+  { row: 11, col: 16, type: 'bathtub', label: 'Bathtub', sprite: 'generic' },
 ];
 
 const upstairsStairs = {

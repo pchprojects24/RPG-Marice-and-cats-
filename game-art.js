@@ -852,6 +852,17 @@ const ART = {
   },
 
   props: {
+    // ---------- Bedroom ----------
+    // The bed itself is furniture. After the ending, Marice's cut of the loot
+    // is waiting on her pillow.
+    my_bed: function (x, y, obj) {
+      if (!gameState.flags.game_complete || obj.col !== 3) return;
+      artEllipse(x + 11, y + 7.2, 3.4, 1.3, 'rgba(90,70,60,0.3)');
+      artEllipse(x + 11, y + 5.6, 3, 2.3, '#d99a3d');
+      artEllipse(x + 10.2, y + 4.9, 1.2, 0.8, '#f6d488');
+      if (animTimer % 120 < 30) artRect(x + 13, y + 2.5, 1, 1, '#fff6d6');
+    },
+
     // ---------- Kitchen ----------
     fridge: function (x, y) {
       artShadow(x + 12, y + 23, 10, 2, 0.25);
@@ -1019,7 +1030,7 @@ const ART = {
       artRect(x + 4 + sw * 0.3, y + 9, 1, 5, '#e8e0d0');
       artEllipse(x + 4 + sw, y + 15, 2, 2, '#ff8fb8');
       if (!gameState.flags.alice_fed) {
-        SPRITES.cat(x, y - 18, CAT_COLORS.alice[0], CAT_COLORS.alice[1], 'alice');
+        drawCat('alice', x + 12, y - 6, { pose: animTimer % 900 > 700 ? 'groom' : 'sit', turn: lookAtMarice(x) });
       }
     },
 
@@ -1154,7 +1165,7 @@ const ART = {
         for (var c = 0; c < 8; c++) {
           artRect(x + 2 + (c * 7) % 20, y + 19 + (c * 3) % 5, 2, 2, c % 2 ? '#7a4a22' : '#c98a4a');
         }
-        SPRITES.cat(x, y - 2, CAT_COLORS.olive[0], CAT_COLORS.olive[1], 'olive');
+        drawCat('olive', x + 12, y + 20, { pose: animTimer % 700 > 560 ? 'groom' : 'loaf', turn: lookAtMarice(x) });
       }
     },
     futon: function (x, y) {
@@ -1261,11 +1272,24 @@ const ART = {
       artEllipse(x + 18, y + 11 - breathe, 7, 3, '#15121a');
       var blink = (animTimer % 200) > 190;
       if (!blink) {
-        artEllipse(x + 15, y + 11 - breathe, 1.4, 1.2, '#e8d34a');
-        artEllipse(x + 21, y + 11 - breathe, 1.4, 1.2, '#e8d34a');
+        artEllipse(x + 15, y + 11 - breathe, 1.4, 1.2, CAT_LOOKS.beatrice.eye);
+        artEllipse(x + 21, y + 11 - breathe, 1.4, 1.2, CAT_LOOKS.beatrice.eye);
         artRect(x + 15, y + 10 - breathe, 0.6, 2, '#15121a');
         artRect(x + 21, y + 10 - breathe, 0.6, 2, '#15121a');
       }
+      // Her whiskers and white bib give the whole disguise away
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 0.4;
+      ctx.beginPath();
+      [-1, 1].forEach(function (d) {
+        for (var w = 0; w < 3; w++) {
+          ctx.moveTo(x + 18 + d * 2, y + 12.6 - breathe);
+          ctx.lineTo(x + 18 + d * 9.5, y + 12 + w * 1.5 - breathe);
+        }
+      });
+      ctx.stroke();
+      catPoly([x + 13, y + 13.4, x + 14.5, y + 17, x + 15.6, y + 15.6, x + 17, y + 18.6, x + 18, y + 16.4,
+        x + 19.2, y + 18.6, x + 20.4, y + 15.6, x + 21.6, y + 17, x + 23, y + 13.4], CAT_LOOKS.beatrice.bib);
       // Tail tip sticking out the side
       var tw = Math.sin(animTimer * 0.09) * 2;
       artRound(x + 34 + tw, y + 16, 6, 3, 1.5, '#1b1b1d');
@@ -1387,6 +1411,11 @@ const ART = {
     diary_page_beatrice: function (x, y, obj) { drawDiaryPage(x, y, pageFound(obj)); }
   }
 };
+
+// Which way a cat on her perch should look to keep Marice in sight (-1 to 1).
+function lookAtMarice(x) {
+  return Math.max(-1, Math.min(1, (getPlayerPixel().x - x) / 48));
+}
 
 function toyFound(obj) {
   var list = gameState.flags.cat_toys_found;

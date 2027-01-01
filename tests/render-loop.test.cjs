@@ -93,10 +93,10 @@ test('resize and late character art each refresh the paused scene only once', ()
   g.window.dispatch('resize');
   frames(g, 60, 2000);
   assert.deepEqual(counts(g), [2, 0]);
-  g.run('characterAtlas.onload()');
+  g.run('mariceArt.onload()');
   frames(g, 60, 3000);
   assert.deepEqual(counts(g), [3, 0]);
-  g.run('characterAtlas.onerror()');
+  g.run('mariceArt.onerror()');
   frames(g, 60, 4000);
   assert.deepEqual(counts(g), [4, 0]);
 });

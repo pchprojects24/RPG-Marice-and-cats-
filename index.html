@@ -21,7 +21,9 @@
       Keyboard:
         - WASD or Arrow Keys: Move (grid-based)
         - E / Space / Enter: Interact / Advance dialogue
-      Mobile:
+        - L: Laser pointer (once found, with a cat in tow)
+      Mouse or touch:
+        - Tap a spot, a cat or a clue: Marice walks there and investigates
         - On-screen D-pad: Move
         - INTERACT button: Interact / Advance dialogue
 
@@ -47,9 +49,9 @@
     ASSETS:
       Place cat/character portraits (512x512 PNG) in assets/portraits/:
         - marice_portrait_512.png
-        - alice_portrait_512.png
-        - olive_portrait_512.png
-        - beatrice_portrait_512.png
+        - alice_portrait_512.webp
+        - olive_portrait_512.webp
+        - beatrice_portrait_512.webp
   -->
   <meta name="description" content="A cozy Zelda-style detective adventure. The treat jar has been burgled — interrogate Alice, Olive, and Beatrice, follow the crumbs, and crack the case of the Great Treat Heist.">
   <meta name="theme-color" content="#160f17">
@@ -80,12 +82,12 @@
       <div class="hud-case">
         <span id="quest-counter">Case: 0 / 3</span>
         <div class="suspect-portraits" aria-label="Suspect progress">
-          <img id="hud-cat-alice" src="assets/portraits/alice_portrait_512.png" alt="Alice">
-          <img id="hud-cat-olive" src="assets/portraits/olive_portrait_512.png" alt="Olive">
-          <img id="hud-cat-beatrice" src="assets/portraits/beatrice_portrait_512.png" alt="Beatrice">
+          <img id="hud-cat-alice" src="assets/portraits/alice_portrait_512.webp" alt="Alice">
+          <img id="hud-cat-olive" src="assets/portraits/olive_portrait_512.webp" alt="Olive">
+          <img id="hud-cat-beatrice" src="assets/portraits/beatrice_portrait_512.webp" alt="Beatrice">
         </div>
       </div>
-      <span id="interact-prompt">E: Interact</span>
+      <span id="interact-prompt"></span>
     </div>
 
     <!-- Save indicator -->
@@ -96,7 +98,7 @@
       <div class="hint-keys">WASD / Arrows: Move</div>
       <div class="hint-keys">E / Space: Interact</div>
       <div class="hint-keys">H: Hint &nbsp; Q: Case Log &nbsp; P: Pause</div>
-      <div class="hint-touch">Drag to walk &nbsp;•&nbsp; Tap to investigate</div>
+      <div class="hint-touch">Tap where you want to go, or drag to walk</div>
     </div>
 
     <!-- Chapter title card -->
@@ -120,9 +122,6 @@
 
     <!-- Game Canvas -->
     <canvas id="game-canvas"></canvas>
-
-    <!-- CRT Overlay & Vignette -->
-    <div id="crt-overlay"></div>
 
     <!-- Inventory Bar -->
     <div id="inventory-bar"></div>
@@ -179,7 +178,7 @@
           <button id="btn-new-game" class="title-btn">Begin the Investigation</button>
         </div>
         <p id="save-load-error" role="alert" aria-atomic="true"></p>
-        <div class="title-controls">Move with WASD or arrow keys &nbsp;•&nbsp; Press E to investigate</div>
+        <div class="title-controls">Move with WASD or arrow keys &nbsp;•&nbsp; Press E to investigate &nbsp;•&nbsp; Or just click</div>
       </div>
     </div>
 
@@ -224,9 +223,9 @@
       <div id="ending-bed">
         <div class="bed-headboard"></div>
         <div class="bed-pillow marice"><img src="assets/portraits/marice_portrait_512.png" alt="Marice"></div>
-        <div class="bed-pillow alice"><img src="assets/portraits/alice_portrait_512.png" alt="Alice"></div>
-        <div class="bed-pillow olive"><img src="assets/portraits/olive_portrait_512.png" alt="Olive"></div>
-        <div class="bed-pillow beatrice"><img src="assets/portraits/beatrice_portrait_512.png" alt="Beatrice"></div>
+        <div class="bed-pillow alice"><img src="assets/portraits/alice_portrait_512.webp" alt="Alice"></div>
+        <div class="bed-pillow olive"><img src="assets/portraits/olive_portrait_512.webp" alt="Olive"></div>
+        <div class="bed-pillow beatrice"><img src="assets/portraits/beatrice_portrait_512.webp" alt="Beatrice"></div>
         <div class="bed-blanket"></div>
       </div>
       <p id="ending-line">Marice: "Verdict: guilty on three counts of being adorable. Sentence: dinner on time, forever — and snuggles, effective immediately."</p>
@@ -236,6 +235,7 @@
         On her pillow, exactly as promised: one Purrpop. Her cut of the loot.
       </p>
       <div id="ending-stats">
+        <span id="stat-rank"></span>
         <span id="stat-time">⏱ --:--</span>
         <span id="stat-evidence">🔎 Evidence: 0/7</span>
         <span id="stat-toys">🐾 Toys: 0/3</span>
@@ -290,6 +290,11 @@
           <span class="quest-text">Recover Marice's diary pages</span>
           <span class="quest-status pending">0/4</span>
         </div>
+        <div class="quest-item" id="quest-item-catnip" style="display: none">
+          <span class="quest-icon">🌿</span>
+          <span class="quest-text">Solve the Catnip Caper in the garden</span>
+          <span class="quest-status pending">0/3</span>
+        </div>
         <div class="evidence-header">
           <h4>🔎 Evidence Board</h4>
           <span id="evidence-count">0 / 7</span>
@@ -329,8 +334,8 @@
         </div>
         <div class="setting-item">
           <label>
-            <input type="checkbox" id="crt-overlay-enabled" checked>
-            Enable CRT Scanline Effect
+            <input type="checkbox" id="follow-camera" checked>
+            Follow Camera on Small Screens
           </label>
         </div>
         <div class="setting-item">
@@ -357,6 +362,7 @@
 
     <!-- Bottom Action Buttons -->
     <div id="bottom-buttons">
+      <button id="btn-laser" class="hud-btn" aria-label="Laser pointer" title="Laser pointer (L)" style="display: none">🔴</button>
       <button id="btn-hint" class="hud-btn" aria-label="Get hint" title="Hint (💡)">💡</button>
       <button id="btn-toggle-quest" aria-controls="quest-panel" aria-expanded="false" aria-haspopup="dialog" class="hud-btn" aria-label="Case log" title="Case Log (Q)">📋</button>
       <button id="btn-toggle-settings" aria-controls="settings-panel" aria-expanded="false" aria-haspopup="dialog" class="hud-btn" aria-label="Settings" title="Settings">⚙️</button>
@@ -371,6 +377,12 @@
   <script src="game-engine.js"></script>
   <!-- Interior art (room materials, furniture, props, story decals) -->
   <script src="game-art.js"></script>
+  <!-- The cats: markings, poses, animation -->
+  <script src="game-cats.js"></script>
+  <!-- Front yard and garden art -->
+  <script src="game-outdoors.js"></script>
+  <!-- Tap-to-walk, laser pointer, garden case, piano, rank -->
+  <script src="game-play.js"></script>
   <!-- Game entry (numpad, title, ending, init) -->
   <script src="game-main.js"></script>
 
